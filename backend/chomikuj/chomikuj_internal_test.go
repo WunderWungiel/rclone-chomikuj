@@ -580,3 +580,32 @@ func TestOpenFreshURL(t *testing.T) {
 	}
 	assert.Equal(t, 2, ft.downloadCalls)
 }
+
+func TestListDetectsPaginationLoop(t *testing.T) {
+	// The server ignores page and always repeats the same page.
+	var calls int
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		calls++
+		_, _ = w.Write([]byte(`{"Folders":[{"Id":1,"Name":"x"}],"Files":[{"FileId":2,"FileName":"y","FileType":"","Size":1}],"IsNextPageAvailable":true}`))
+	})
+	f := newTestFs(t, srv.URL)
+	err := f.listAll(context.Background(), "0", func(listItem) bool { return false })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pagination loop detected")
+	assert.Equal(t, 2, calls)
+}
+
+func TestListPageCap(t *testing.T) {
+	old := maxListPages
+	maxListPages = 5
+	t.Cleanup(func() { maxListPages = old })
+	// Every page is new and non-empty, forever.
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		page := r.URL.Query().Get("page")
+		_, _ = w.Write([]byte(`{"Folders":[],"Files":[{"FileId":` + page + `,"FileName":"y","FileType":"","Size":1}],"IsNextPageAvailable":true}`))
+	})
+	f := newTestFs(t, srv.URL)
+	err := f.listAll(context.Background(), "0", func(listItem) bool { return false })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many pages")
+}

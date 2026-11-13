@@ -308,12 +308,22 @@ type listItem struct {
 // returns true. Pages start at 1; paging stops after a page that is empty or
 // reports no next page.
 func (f *Fs) listAll(ctx context.Context, dirID string, fn func(item listItem) (stop bool)) error {
+	var prevKey string
 	for page := 1; ; page++ {
+		if page > maxListPages {
+			return fmt.Errorf("couldn't list folder %q: too many pages (more than %d)", dirID, maxListPages)
+		}
 		var out api.FolderListing
 		_, err := f.call(ctx, "GET", "/api/v3/folders", [][2]string{{"Parent", dirID}, {"page", strconv.Itoa(page)}}, nil, &out)
 		if err != nil {
 			return fmt.Errorf("couldn't list folder %q: %w", dirID, err)
 		}
+		// A server that ignores "page" repeats the same page forever.
+		key := pageKey(&out)
+		if page > 1 && key == prevKey {
+			return fmt.Errorf("couldn't list folder %q: pagination loop detected at page %d", dirID, page)
+		}
+		prevKey = key
 		for i := range out.Folders {
 			if fn(listItem{Folder: &out.Folders[i]}) {
 				return nil
@@ -328,4 +338,19 @@ func (f *Fs) listAll(ctx context.Context, dirID string, fn func(item listItem) (
 			return nil
 		}
 	}
+}
+
+// maxListPages is a hard cap on the pages read from one folder.
+var maxListPages = 10000
+
+// pageKey identifies a listing page by the IDs of its entries.
+func pageKey(l *api.FolderListing) string {
+	var b strings.Builder
+	for _, d := range l.Folders {
+		b.WriteString("d" + string(d.ID) + ",")
+	}
+	for _, fi := range l.Files {
+		b.WriteString("f" + strconv.FormatInt(fi.FileID, 10) + ",")
+	}
+	return b.String()
 }
