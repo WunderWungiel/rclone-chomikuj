@@ -3,6 +3,11 @@ package chomikuj
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -40,6 +45,39 @@ type fakeTree struct {
 	fileHost       *httptest.Server
 	fileHostRanges []string
 	fileHostAuth   []string
+
+	// uploadHost receives upload chunks at the Url given by partialUpload.
+	uploadHost *httptest.Server
+	// uploads are the in-progress upload sessions by session key.
+	uploads map[string]*fakeUpload
+	// partialCalls records the partialUpload requests.
+	partialCalls []api.PartialUploadRequest
+	// uploadCompleted makes partialUpload answer UploadCompleted:true.
+	uploadCompleted bool
+	// chunks records the chunk POSTs received.
+	chunks []fakeChunk
+	// chunkStatus, if set for the n-th chunk POST (1-based), is answered
+	// instead of processing the chunk.
+	chunkStatus map[int]int
+	// deleted records the IDs sent to files/delete.
+	deletedFiles, deletedFolders []int64
+}
+
+// fakeUpload is an upload session: the bytes received so far.
+type fakeUpload struct {
+	id   int
+	req  api.PartialUploadRequest
+	data []byte
+}
+
+// fakeChunk is one chunk POST as received by the upload host.
+type fakeChunk struct {
+	Range       string // File-Range header
+	Field       string // multipart field name
+	Filename    string // multipart filename
+	ContentType string // Content-Type header
+	Auth        string // any Api-Key/Token sent
+	Len         int    // bytes in the part
 }
 
 func newFakeTree() *fakeTree {
@@ -51,6 +89,8 @@ func newFakeTree() *fakeTree {
 
 		contents:     map[int64][]byte{},
 		downloadCode: map[int64]int{},
+		uploads:      map[string]*fakeUpload{},
+		chunkStatus:  map[int]int{},
 	}
 }
 
@@ -78,6 +118,94 @@ func (ft *fakeTree) startFileHost(t *testing.T) {
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 	}))
 	t.Cleanup(ft.fileHost.Close)
+}
+
+// startUploadHost starts the host receiving upload chunks: POST /up/<id>.
+// It checks the File-Range continues the session, reassembles the bytes and
+// on the last one checks size and CRC32 and adds the file to the tree.
+func (ft *fakeTree) startUploadHost(t *testing.T) {
+	ft.uploadHost = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		c := fakeChunk{
+			Range:       r.Header.Get("File-Range"),
+			ContentType: r.Header.Get("Content-Type"),
+			Auth:        r.Header.Get("Api-Key") + r.Header.Get("Token"),
+		}
+		var data []byte
+		mediaType, params, err := mime.ParseMediaType(c.ContentType)
+		if err != nil || mediaType != "multipart/form-data" {
+			t.Errorf("bad chunk Content-Type %q: %v", c.ContentType, err)
+		} else {
+			part, err := multipart.NewReader(r.Body, params["boundary"]).NextPart()
+			if err != nil {
+				t.Errorf("bad multipart chunk: %v", err)
+			} else {
+				c.Field, c.Filename = part.FormName(), part.FileName()
+				data, err = io.ReadAll(part)
+				if err != nil {
+					t.Errorf("bad multipart part: %v", err)
+				}
+			}
+		}
+		c.Len = len(data)
+		ft.chunks = append(ft.chunks, c)
+		if status := ft.chunkStatus[len(ft.chunks)]; status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		var up *fakeUpload
+		for _, u := range ft.uploads {
+			if "/up/"+strconv.Itoa(u.id) == r.URL.Path {
+				up = u
+			}
+		}
+		if up == nil {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		var start, end int64
+		if _, err := fmt.Sscanf(c.Range, "%d-%d", &start, &end); err != nil ||
+			start != int64(len(up.data)) || end-start != int64(len(data)) || end > up.req.Size {
+			t.Errorf("bad File-Range %q: have %d bytes of %d, got %d", c.Range, len(up.data), up.req.Size, len(data))
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		up.data = append(up.data, data...)
+		if int64(len(up.data)) < up.req.Size {
+			w.WriteHeader(http.StatusPartialContent)
+			return
+		}
+		delete(ft.uploads, uploadKey(up.req))
+		if got := crc32String(crc32.ChecksumIEEE(up.data)); got != up.req.Hash {
+			t.Errorf("upload CRC32 mismatch: sent %q, data has %q", up.req.Hash, got)
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		name, typ := up.req.Name, ""
+		if i := strings.LastIndexByte(name, '.'); i > 0 {
+			name, typ = name[:i], name[i+1:]
+		}
+		ft.nextID++
+		id := int64(ft.nextID)
+		folder := string(up.req.FolderID)
+		ft.files[folder] = append(ft.files[folder], api.File{FileID: id, FileName: name, FileType: typ, Size: up.req.Size})
+		ft.contents[id] = up.data
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(ft.uploadHost.Close)
+}
+
+// uploadKey identifies an upload session.
+func uploadKey(req api.PartialUploadRequest) string {
+	return fmt.Sprintf("%s|%d|%s|%s", req.FolderID, req.Size, req.Name, req.Hash)
+}
+
+// fileContent returns the content of the file id.
+func (ft *fakeTree) fileContent(id int64) []byte {
+	ft.mu.Lock()
+	defer ft.mu.Unlock()
+	return ft.contents[id]
 }
 
 func (ft *fakeTree) addFolder(parent, name string) string {
@@ -175,6 +303,75 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 				return
 			}
 			writeJSON(w, api.DownloadResponse{FileURL: ft.fileHost.URL + "/dl/" + strconv.FormatInt(id, 10)})
+		case r.Method == "POST" && r.URL.Path == "/api/v3/files/upload/partialUpload":
+			// The request must carry FolderId as a string
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Errorf("bad partialUpload body %s: %v", body, err)
+			}
+			if _, ok := raw["FolderId"].(string); !ok {
+				t.Errorf("partialUpload FolderId not a string: %s", body)
+			}
+			var req api.PartialUploadRequest
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Errorf("bad partialUpload body %s: %v", body, err)
+			}
+			ft.partialCalls = append(ft.partialCalls, req)
+			if _, ok := ft.known(string(req.FolderID)); !ok {
+				writeAPIError(w, 404, 0, "no such folder")
+				return
+			}
+			if ft.uploadCompleted {
+				writeJSON(w, api.PartialUploadResponse{UploadCompleted: true})
+				return
+			}
+			if ft.uploadHost == nil {
+				t.Errorf("partialUpload without an upload host")
+				writeAPIError(w, 500, 0, "no upload host")
+				return
+			}
+			up := ft.uploads[uploadKey(req)]
+			if up == nil {
+				ft.nextID++
+				up = &fakeUpload{id: ft.nextID, req: req}
+				ft.uploads[uploadKey(req)] = up
+			}
+			writeJSON(w, api.PartialUploadResponse{
+				URL:   ft.uploadHost.URL + "/up/" + strconv.Itoa(up.id),
+				Chunk: int64(len(up.data)),
+			})
+		case r.Method == "POST" && r.URL.Path == "/api/v3/files/delete":
+			var req struct{ Files, Folders []int64 }
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Errorf("bad delete body %s: %v", body, err)
+			}
+			if req.Files == nil || req.Folders == nil {
+				t.Errorf("delete arrays must not be null: %s", body)
+			}
+			ft.deletedFiles = append(ft.deletedFiles, req.Files...)
+			ft.deletedFolders = append(ft.deletedFolders, req.Folders...)
+			for _, id := range req.Files {
+				for parent, files := range ft.files {
+					for i := range files {
+						if files[i].FileID == id {
+							ft.files[parent] = append(files[:i:i], files[i+1:]...)
+							break
+						}
+					}
+				}
+				delete(ft.contents, id)
+			}
+			for _, id := range req.Folders {
+				for parent, folders := range ft.folders {
+					for i := range folders {
+						if string(folders[i].ID) == strconv.FormatInt(id, 10) {
+							ft.folders[parent] = append(folders[:i:i], folders[i+1:]...)
+							break
+						}
+					}
+				}
+			}
+			writeJSON(w, map[string]any{})
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
 			writeAPIError(w, 404, 0, "unexpected")
