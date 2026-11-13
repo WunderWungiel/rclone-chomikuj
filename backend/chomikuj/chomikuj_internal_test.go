@@ -641,3 +641,20 @@ func TestCRCFormat(t *testing.T) {
 	assert.Equal(t, "0", normaliseCRC("00000000"))
 	assert.Equal(t, "abcd", normaliseCRC("0000ABCD"))
 }
+
+func TestDeleteItems(t *testing.T) {
+	ft := newFakeTree()
+	dir := ft.addFolder("0", "d")
+	id := ft.addFile("0", "f", "bin", 1)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	n, _ := strconv.ParseInt(dir, 10, 64)
+	require.NoError(t, f.(*Fs).deleteItems(context.Background(), []int64{id}, nil))
+	require.NoError(t, f.(*Fs).deleteItems(context.Background(), nil, []int64{n}))
+	assert.Equal(t, []int64{id}, ft.deletedFiles)
+	assert.Equal(t, []int64{n}, ft.deletedFolders)
+	entries, err := f.List(context.Background(), "")
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}

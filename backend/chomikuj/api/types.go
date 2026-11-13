@@ -195,3 +195,10 @@ type PartialUploadResponse struct {
 // are unknown until the probe is run, so it is kept raw; replace it with a
 // struct once the fields are known.
 type TransferInfo = json.RawMessage
+
+// DeleteRequest is the body of POST /api/v3/files/delete. Both arrays are
+// always sent, empty rather than null.
+type DeleteRequest struct {
+	Files   []int64 `json:"Files"`
+	Folders []int64 `json:"Folders"`
+}

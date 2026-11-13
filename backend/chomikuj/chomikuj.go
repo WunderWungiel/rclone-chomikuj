@@ -261,6 +261,22 @@ func (f *Fs) Rmdir(ctx context.Context, dir string) error {
 	return errors.New("not implemented yet")
 }
 
+// deleteItems deletes the files and folders with the given IDs.
+func (f *Fs) deleteItems(ctx context.Context, files, folders []int64) error {
+	req := api.DeleteRequest{Files: files, Folders: folders}
+	if req.Files == nil {
+		req.Files = []int64{}
+	}
+	if req.Folders == nil {
+		req.Folders = []int64{}
+	}
+	_, err := f.call(ctx, "POST", "/api/v3/files/delete", nil, &req, nil)
+	if err != nil {
+		return fmt.Errorf("couldn't delete: %w", err)
+	}
+	return nil
+}
+
 // Put uploads an object (not implemented yet)
 func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
 	return nil, errors.New("not implemented yet")
