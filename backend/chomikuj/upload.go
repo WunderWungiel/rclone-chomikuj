@@ -290,30 +290,34 @@ func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (
 	return found, nil
 }
 
+// spoolDir is the directory for spooled uploads: "" is the default
+// temporary directory. Tests change it.
+var spoolDir = ""
+
 // spool copies in to a temporary file, working out its size and CRC32 (in
 // API form) on the way. The file is returned rewound; the caller must
 // close and remove it.
 func spool(ctx context.Context, in io.Reader) (file *os.File, size int64, crc string, err error) {
-	file, err = os.CreateTemp("", "rclone-chomikuj-upload-*")
+	tmp, err := os.CreateTemp(spoolDir, "rclone-chomikuj-upload-*")
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("couldn't make temporary file for upload: %w", err)
 	}
+	// Clean up through tmp: the named result file is nil on error returns.
 	defer func() {
 		if err != nil {
-			_ = file.Close()
-			_ = os.Remove(file.Name())
-			file = nil
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
 		}
 	}()
 	hasher := crc32.NewIEEE()
-	size, err = io.Copy(io.MultiWriter(file, hasher), readers.NewContextReader(ctx, in))
+	size, err = io.Copy(io.MultiWriter(tmp, hasher), readers.NewContextReader(ctx, in))
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("couldn't spool upload to temporary file: %w", err)
 	}
-	if _, err = file.Seek(0, io.SeekStart); err != nil {
+	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
 		return nil, 0, "", fmt.Errorf("couldn't rewind temporary file: %w", err)
 	}
-	return file, size, crc32String(hasher.Sum32()), nil
+	return tmp, size, crc32String(hasher.Sum32()), nil
 }
 
 // uploadSrc uploads in, described by src, as leaf into dirID. The upload

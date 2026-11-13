@@ -974,3 +974,32 @@ func TestUpdateSameIDKeepsFile(t *testing.T) {
 	require.NoError(t, o.Update(ctx, streamOnly(data), object.NewStaticObjectInfo("f.txt", time.Now(), -1, true, nil, nil)))
 	assert.Empty(t, ft.deletedFiles)
 }
+
+// errAfterReader returns data then err.
+type errAfterReader struct {
+	data []byte
+	err  error
+}
+
+func (r *errAfterReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestSpoolReadErrorCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	old := spoolDir
+	spoolDir = dir
+	defer func() { spoolDir = old }()
+	boom := errors.New("boom")
+	file, _, _, err := spool(context.Background(), &errAfterReader{data: testData(5000), err: boom})
+	require.ErrorIs(t, err, boom)
+	assert.Nil(t, file)
+	left, rerr := os.ReadDir(dir)
+	require.NoError(t, rerr)
+	assert.Empty(t, left, "temporary file left behind")
+}
