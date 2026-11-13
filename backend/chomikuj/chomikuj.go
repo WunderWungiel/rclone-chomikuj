@@ -82,7 +82,7 @@ func init() {
 				encoder.EncodeRightSpace,
 		}, {
 			Name:     "root_folder_id",
-			Help:     "ID of the folder to use as root.\n\nLeave blank (\"0\") to use the account root.",
+			Help:     "ID of the folder to use as root.\n\nDefaults to \"0\", the account root.",
 			Default:  "0",
 			Advanced: true,
 		}},
