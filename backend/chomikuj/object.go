@@ -3,13 +3,18 @@ package chomikuj
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/dircache"
+	"github.com/rclone/rclone/lib/rest"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
@@ -129,9 +134,37 @@ func (o *Object) Hash(ctx context.Context, t hash.Type) (string, error) {
 	return "", hash.ErrUnsupported
 }
 
-// Open opens the file for read (not implemented yet)
+// Open opens the file for read. The download URL is fetched afresh on every
+// call, as it can expire.
 func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
-	return nil, errors.New("not implemented yet")
+	fs.FixRangeOption(options, o.size)
+	var dl api.DownloadResponse
+	_, err := o.fs.call(ctx, "GET", "/api/v3/files/download", [][2]string{{"fileId", strconv.FormatInt(o.id, 10)}}, nil, &dl)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get download URL: %w", err)
+	}
+	switch {
+	case dl.Code == 604 || (dl.Code == 605 && dl.FileURL == ""):
+		return nil, fserrors.NoRetryError(fmt.Errorf("file unavailable (code %d: %s)", dl.Code, dl.Message))
+	case dl.Code != 0 && dl.Code != 605:
+		return nil, fserrors.NoRetryError(fmt.Errorf("download API error %d: %s", dl.Code, dl.Message))
+	case dl.FileURL == "":
+		return nil, fserrors.NoRetryError(errors.New("download API returned no file URL"))
+	}
+	var resp *http.Response
+	err = o.fs.pacer.Call(func() (bool, error) {
+		var err error
+		resp, err = o.fs.srv.Call(ctx, &rest.Opts{
+			Method:  "GET",
+			RootURL: dl.FileURL,
+			Options: options,
+		})
+		return shouldRetry(ctx, resp, err)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("couldn't download file: %w", err)
+	}
+	return resp.Body, nil
 }
 
 // Update the object with new content (not implemented yet)

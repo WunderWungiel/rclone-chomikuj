@@ -13,6 +13,7 @@ import (
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
+	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/stretchr/testify/assert"
@@ -505,4 +506,77 @@ func TestList(t *testing.T) {
 
 	_, err = f.List(ctx, "missing")
 	assert.Equal(t, fs.ErrorDirNotFound, err)
+}
+
+// downloadFixture serves a 100-byte file "f.bin" in the root.
+func downloadFixture(t *testing.T) (*fakeTree, *fakeServer, fs.Object, []byte) {
+	ft := newFakeTree()
+	data := make([]byte, 100)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	id := ft.addFile("0", "f", "bin", int64(len(data)))
+	ft.setContent(id, data)
+	ft.startFileHost(t)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	o, err := f.NewObject(context.Background(), "f.bin")
+	require.NoError(t, err)
+	return ft, srv, o, data
+}
+
+func TestOpenRange(t *testing.T) {
+	ft, _, o, data := downloadFixture(t)
+	rc, err := o.Open(context.Background(), &fs.RangeOption{Start: 10, End: 19})
+	require.NoError(t, err)
+	got, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, data[10:20], got)
+	assert.Equal(t, []string{"bytes=10-19"}, ft.fileHostRanges)
+	assert.Equal(t, []string{""}, ft.fileHostAuth, "no credentials to the file host")
+}
+
+func TestOpenWhole(t *testing.T) {
+	_, _, o, data := downloadFixture(t)
+	rc, err := o.Open(context.Background())
+	require.NoError(t, err)
+	got, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, data, got)
+}
+
+func TestOpenUnavailable(t *testing.T) {
+	for _, code := range []int{604, 605} {
+		ft, _, o, _ := downloadFixture(t)
+		ft.downloadCode[o.(*Object).id] = code
+		_, err := o.Open(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "file unavailable")
+		assert.True(t, fserrors.IsNoRetryError(err))
+		assert.Equal(t, 1, ft.downloadCalls)
+		assert.Empty(t, ft.fileHostRanges)
+	}
+}
+
+func TestOpenOtherCode(t *testing.T) {
+	ft, _, o, _ := downloadFixture(t)
+	ft.downloadCode[o.(*Object).id] = 7
+	_, err := o.Open(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "download API error 7")
+	assert.True(t, fserrors.IsNoRetryError(err))
+	assert.Equal(t, 1, ft.downloadCalls)
+}
+
+func TestOpenFreshURL(t *testing.T) {
+	ft, _, o, _ := downloadFixture(t)
+	for i := 0; i < 2; i++ {
+		rc, err := o.Open(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, rc.Close())
+	}
+	assert.Equal(t, 2, ft.downloadCalls)
 }
