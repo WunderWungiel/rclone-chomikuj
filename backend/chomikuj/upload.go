@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/lib/rest"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
@@ -97,4 +98,186 @@ func shouldRetryChunk(ctx context.Context, resp *http.Response, err error) (bool
 		return slices.Contains(chunkRetryCodes, apiErr.Status), err
 	}
 	return false, err
+}
+
+// maxUploadResyncs is how many times in a row a chunk may time out (408
+// or a network error) before the upload is abandoned, like the reference
+// client's 3 attempts.
+const maxUploadResyncs = 3
+
+// partialUpload starts or resumes the upload of name into dirID.
+func (f *Fs) partialUpload(ctx context.Context, name string, size int64, dirID, crc string) (*api.PartialUploadResponse, error) {
+	var out api.PartialUploadResponse
+	_, err := f.call(ctx, "POST", "/api/v3/files/upload/partialUpload", nil, &api.PartialUploadRequest{
+		Name:     name,
+		Size:     size,
+		FolderID: api.ID(dirID),
+		Hash:     crc,
+	}, &out)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't start upload: %w", err)
+	}
+	if !out.UploadCompleted {
+		if out.URL == "" {
+			return nil, errors.New("couldn't start upload: no upload URL returned")
+		}
+		if out.Chunk < 0 || out.Chunk > size {
+			return nil, fmt.Errorf("couldn't start upload: server reports %d bytes uploaded of %d", out.Chunk, size)
+		}
+	}
+	return &out, nil
+}
+
+// chunkReader hands out the chunk at any offset the server asks for. A
+// source that is an io.ReaderAt (such as a spooled file) is read at the
+// offset. Otherwise the source is read in order, keeping the latest chunk
+// in a buffer so it can be sent again; going back before that chunk is an
+// error and skipping ahead discards the bytes in between.
+type chunkReader struct {
+	in        io.Reader
+	at        io.ReaderAt
+	size      int64
+	chunkSize int64
+	buf       []byte // stream: the latest chunk read
+	bufStart  int64  // stream: offset of buf
+}
+
+func newChunkReader(in io.Reader, size, chunkSize int64) *chunkReader {
+	r := &chunkReader{in: in, size: size, chunkSize: chunkSize}
+	r.at, _ = in.(io.ReaderAt)
+	return r
+}
+
+// chunk returns up to chunkSize bytes starting at offset.
+func (r *chunkReader) chunk(offset int64) ([]byte, error) {
+	n := min(r.chunkSize, r.size-offset)
+	if r.at != nil {
+		buf := make([]byte, n)
+		if _, err := r.at.ReadAt(buf, offset); err != nil && !(err == io.EOF && n == 0) {
+			return nil, fmt.Errorf("couldn't read upload source at %d: %w", offset, err)
+		}
+		return buf, nil
+	}
+	end := r.bufStart + int64(len(r.buf))
+	switch {
+	case offset < r.bufStart:
+		return nil, fmt.Errorf("server asked to resume at %d but the source can't be rewound before %d", offset, r.bufStart)
+	case offset+n <= end:
+		return r.buf[offset-r.bufStart : offset-r.bufStart+n], nil
+	}
+	// Keep the part of buf still needed, then read the rest.
+	var keep []byte
+	if offset < end {
+		keep = r.buf[offset-r.bufStart:]
+	} else if offset > end {
+		if _, err := io.CopyN(io.Discard, r.in, offset-end); err != nil {
+			return nil, fmt.Errorf("couldn't skip to %d in upload source: %w", offset, err)
+		}
+	}
+	buf := make([]byte, n)
+	copy(buf, keep)
+	if _, err := io.ReadFull(r.in, buf[len(keep):]); err != nil {
+		return nil, fmt.Errorf("couldn't read upload source at %d: %w", offset+int64(len(keep)), err)
+	}
+	r.buf, r.bufStart = buf, offset
+	return buf, nil
+}
+
+// upload uploads size bytes from in as leaf into the folder dirID and
+// returns the new file. crc is the CRC32 of the data in API form (see
+// crc32String).
+//
+// partialUpload gives the URL to send chunks to and how much the server
+// already has. Each chunk answer means: 206 continue, 200 done, 408 the
+// chunk timed out (ask partialUpload again where to resume), 409 conflict,
+// 410 upload expired, 500 server error. 410 is not restarted here: the
+// error is retriable, so rclone's own retries start a fresh partialUpload.
+func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size int64, crc string) (*api.File, error) {
+	name := f.opt.Enc.FromStandardName(leaf)
+	state, err := f.partialUpload(ctx, name, size, dirID, crc)
+	if err != nil {
+		return nil, err
+	}
+	src := newChunkReader(in, size, int64(f.opt.ChunkSize))
+	offset := state.Chunk
+	resyncs := 0
+	for done := state.UploadCompleted; !done; {
+		chunk, err := src.chunk(offset)
+		if err != nil {
+			return nil, err
+		}
+		status, err := f.uploadChunk(ctx, state.URL, name, offset, chunk)
+		if err != nil && ctx.Err() == nil && isChunkTimeout(err) {
+			// Timed out: the server may hold some, all or none of
+			// the chunk, so ask it where to carry on.
+			resyncs++
+			if resyncs >= maxUploadResyncs {
+				return nil, fmt.Errorf("upload of %q timed out %d times in a row: %w", leaf, resyncs, err)
+			}
+			fs.Debugf(f, "Upload of %q at %d timed out, asking where to resume: %v", leaf, offset, err)
+			if state, err = f.partialUpload(ctx, name, size, dirID, crc); err != nil {
+				return nil, err
+			}
+			offset, done = state.Chunk, state.UploadCompleted
+			continue
+		}
+		if err != nil {
+			var apiErr *api.Error
+			if errors.As(err, &apiErr) {
+				switch apiErr.Status {
+				case http.StatusConflict:
+					return nil, fmt.Errorf("upload of %q failed: conflict: %w", leaf, err)
+				case http.StatusGone:
+					return nil, fmt.Errorf("upload of %q failed: upload expired: %w", leaf, err)
+				case http.StatusInternalServerError:
+					return nil, fmt.Errorf("upload of %q failed: server error: %w", leaf, err)
+				}
+			}
+			return nil, fmt.Errorf("upload of %q failed: %w", leaf, err)
+		}
+		resyncs = 0
+		switch status {
+		case http.StatusOK:
+			done = true
+		case http.StatusPartialContent:
+			if len(chunk) == 0 {
+				return nil, fmt.Errorf("upload of %q failed: server wants more than the %d bytes of the file", leaf, size)
+			}
+			offset += int64(len(chunk))
+		default:
+			return nil, fmt.Errorf("upload of %q failed: unexpected HTTP status %d", leaf, status)
+		}
+	}
+	return f.findUploaded(ctx, leaf, dirID, size)
+}
+
+// isChunkTimeout reports whether a chunk POST error means the chunk may or
+// may not have arrived: HTTP 408 or a network error not known to be final.
+func isChunkTimeout(err error) bool {
+	var apiErr *api.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == http.StatusRequestTimeout
+	}
+	return !fserrors.IsNoRetryError(err)
+}
+
+// findUploaded finds the file just uploaded as leaf into dirID: the one
+// with that name and size and the highest FileId.
+func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (*api.File, error) {
+	var found *api.File
+	err := f.listAll(ctx, dirID, func(item listItem) bool {
+		if item.File != nil && item.File.Size == size &&
+			sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) &&
+			(found == nil || item.File.FileID > found.FileID) {
+			found = item.File
+		}
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("couldn't find uploaded file %q: %w", leaf, err)
+	}
+	if found == nil {
+		return nil, fmt.Errorf("uploaded %q but couldn't find it in its folder", leaf)
+	}
+	return found, nil
 }

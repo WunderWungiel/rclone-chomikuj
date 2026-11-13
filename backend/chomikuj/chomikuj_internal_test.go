@@ -1,6 +1,7 @@
 package chomikuj
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -728,4 +729,148 @@ func TestUploadChunkRequest(t *testing.T) {
 	_, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
 	require.Error(t, err)
 	assert.Equal(t, 1, calls)
+}
+
+// uploadFixture is an empty root with partialUpload, the chunk host and a
+// 512 KiB chunk size.
+func uploadFixture(t *testing.T) (*fakeTree, *Fs) {
+	ft := newFakeTree()
+	ft.startUploadHost(t)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	f.(*Fs).opt.ChunkSize = 512 * fs.Kibi
+	return ft, f.(*Fs)
+}
+
+// testData returns n bytes of deterministic test data.
+func testData(n int) []byte {
+	b := make([]byte, n)
+	x := uint32(1)
+	for i := range b {
+		x = x*1664525 + 1013904223
+		b[i] = byte(x >> 24)
+	}
+	return b
+}
+
+// streamOnly hides any io.ReaderAt / io.Seeker of a reader.
+func streamOnly(b []byte) io.Reader { return io.MultiReader(bytes.NewReader(b)) }
+
+func chunkRanges(ft *fakeTree) []string {
+	ft.mu.Lock()
+	defer ft.mu.Unlock()
+	var out []string
+	for _, c := range ft.chunks {
+		out = append(out, c.Range)
+	}
+	return out
+}
+
+func TestUploadChunks(t *testing.T) {
+	ft, f := uploadFixture(t)
+	data := testData(1258291)
+	crc := crc32String(crc32.ChecksumIEEE(data))
+	info, err := f.upload(context.Background(), streamOnly(data), "big file.bin", "0", int64(len(data)), crc)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0-524288", "524288-1048576", "1048576-1258291"}, chunkRanges(ft))
+	for _, c := range ft.chunks {
+		assert.Equal(t, "files[]", c.Field)
+		assert.Equal(t, "big file.bin", c.Filename)
+		assert.Empty(t, c.Auth)
+	}
+	require.Len(t, ft.partialCalls, 1)
+	assert.Equal(t, api.PartialUploadRequest{Name: "big file.bin", Size: 1258291, FolderID: "0", Hash: crc}, ft.partialCalls[0])
+	require.NotNil(t, info)
+	assert.Equal(t, int64(len(data)), info.Size)
+	assert.Equal(t, "big file.bin", fileDisplayName(info))
+	assert.Equal(t, data, ft.fileContent(info.FileID))
+}
+
+func TestUploadResumesAfter408(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   func([]byte) io.Reader
+	}{
+		{"stream", streamOnly},
+		{"readerAt", func(b []byte) io.Reader { return bytes.NewReader(b) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ft, f := uploadFixture(t)
+			ft.chunkStatus[2] = 408
+			data := testData(1258291)
+			info, err := f.upload(context.Background(), tc.in(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"0-524288", "524288-1048576", "524288-1048576", "1048576-1258291"}, chunkRanges(ft))
+			assert.Len(t, ft.partialCalls, 2)
+			assert.Equal(t, data, ft.fileContent(info.FileID))
+		})
+	}
+}
+
+func TestUploadResumesAtServerOffset(t *testing.T) {
+	// The server may hold more or fewer bytes than the chunk boundaries
+	// after a 408: resume exactly where it says.
+	ft, f := uploadFixture(t)
+	data := testData(1258291)
+	crc := crc32String(crc32.ChecksumIEEE(data))
+	// A previous attempt left 1000 bytes on the server.
+	ft.uploads[uploadKey(api.PartialUploadRequest{Name: "f.bin", Size: int64(len(data)), FolderID: "0", Hash: crc})] = &fakeUpload{id: 1, req: api.PartialUploadRequest{Name: "f.bin", Size: int64(len(data)), FolderID: "0", Hash: crc}, data: data[:1000]}
+	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1000-525288", "525288-1049576", "1049576-1258291"}, chunkRanges(ft))
+	assert.Equal(t, data, ft.fileContent(info.FileID))
+}
+
+func TestUploadGivesUpAfterRepeated408(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ft.chunkStatus[1], ft.chunkStatus[2], ft.chunkStatus[3] = 408, 408, 408
+	data := testData(1000)
+	_, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out")
+	assert.Len(t, ft.chunks, 3)
+}
+
+func TestUploadChunkErrors(t *testing.T) {
+	for status, msg := range map[int]string{409: "conflict", 410: "expired", 500: "server error", 404: "HTTP 404"} {
+		ft, f := uploadFixture(t)
+		ft.chunkStatus[1] = status
+		data := testData(10)
+		_, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+		require.Error(t, err, "status %d", status)
+		assert.Contains(t, err.Error(), msg)
+		assert.Len(t, ft.chunks, 1, "status %d", status)
+	}
+}
+
+func TestUploadAlreadyComplete(t *testing.T) {
+	ft, f := uploadFixture(t)
+	data := testData(10)
+	id := ft.addFile("0", "f", "bin", int64(len(data)))
+	ft.uploadCompleted = true
+	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.NoError(t, err)
+	assert.Empty(t, ft.chunks)
+	assert.Equal(t, id, info.FileID)
+}
+
+func TestUploadPicksHighestMatchingID(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ft.addFile("0", "F", "BIN", 10)
+	newer := ft.addFile("0", "f", "bin", 10)
+	ft.addFile("0", "f", "bin", 11) // wrong size
+	ft.uploadCompleted = true
+	data := testData(10)
+	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
+	require.NoError(t, err)
+	assert.Equal(t, newer, info.FileID)
+}
+
+func TestUploadEmptyFile(t *testing.T) {
+	ft, f := uploadFixture(t)
+	info, err := f.upload(context.Background(), streamOnly(nil), "e.txt", "0", 0, "0")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0-0"}, chunkRanges(ft))
+	assert.Equal(t, int64(0), info.Size)
 }
