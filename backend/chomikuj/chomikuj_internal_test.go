@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/fs/object"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -873,4 +875,63 @@ func TestUploadEmptyFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"0-0"}, chunkRanges(ft))
 	assert.Equal(t, int64(0), info.Size)
+}
+
+func TestSpool(t *testing.T) {
+	data := testData(100000)
+	file, size, crc, err := spool(context.Background(), streamOnly(data))
+	require.NoError(t, err)
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	assert.Equal(t, int64(len(data)), size)
+	assert.Equal(t, crc32String(crc32.ChecksumIEEE(data)), crc)
+	got, err := io.ReadAll(file)
+	require.NoError(t, err)
+	assert.Equal(t, data, got)
+}
+
+func TestPutUnknownSize(t *testing.T) {
+	ft, f := uploadFixture(t)
+	assert.NotNil(t, f.Features().PutStream)
+	data := testData(600000)
+	src := object.NewStaticObjectInfo("dir/sub/x.txt", time.Now(), -1, true, nil, nil)
+	o, err := f.PutStream(context.Background(), streamOnly(data), src)
+	require.NoError(t, err)
+	require.Len(t, ft.partialCalls, 1)
+	assert.Equal(t, int64(len(data)), ft.partialCalls[0].Size)
+	assert.Equal(t, crc32String(crc32.ChecksumIEEE(data)), ft.partialCalls[0].Hash)
+	assert.Equal(t, "dir/sub/x.txt", o.Remote())
+	assert.Equal(t, int64(len(data)), o.Size())
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+	// the parents were made
+	o2, err := f.NewObject(context.Background(), "dir/sub/x.txt")
+	require.NoError(t, err)
+	assert.Equal(t, o.(*Object).id, o2.(*Object).id)
+}
+
+func TestPutWithoutCRCSpools(t *testing.T) {
+	ft, f := uploadFixture(t)
+	data := testData(1000)
+	// size known, but no CRC32
+	src := object.NewStaticObjectInfo("x.bin", time.Now(), int64(len(data)), true, map[hash.Type]string{hash.MD5: "x"}, nil)
+	o, err := f.Put(context.Background(), streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, crc32String(crc32.ChecksumIEEE(data)), ft.partialCalls[0].Hash)
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+}
+
+func TestPutWithCRCStreams(t *testing.T) {
+	ft, f := uploadFixture(t)
+	data := testData(1000)
+	// The padded rclone CRC32 of the source is sent unpadded
+	h, err := hash.NewMultiHasherTypes(hash.NewHashSet(hash.CRC32))
+	require.NoError(t, err)
+	_, _ = h.Write(data)
+	src := object.NewStaticObjectInfo("x.bin", time.Now(), int64(len(data)), true, h.Sums(), nil)
+	o, err := f.Put(context.Background(), streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, crc32String(crc32.ChecksumIEEE(data)), ft.partialCalls[0].Hash)
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
 }

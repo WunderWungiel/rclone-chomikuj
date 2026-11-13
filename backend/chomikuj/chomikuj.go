@@ -57,6 +57,7 @@ func init() {
 				"DirMove",
 				"Move",
 				"Purge",
+				"PutStream",
 			},
 			Hashes:    []string{},
 			Precision: int64(fs.ModTimeNotSupported),
@@ -277,9 +278,26 @@ func (f *Fs) deleteItems(ctx context.Context, files, folders []int64) error {
 	return nil
 }
 
-// Put uploads an object (not implemented yet)
+// Put uploads in to the remote path given by src, making any missing
+// parent folders. If src doesn't know its size or CRC32 the data is
+// spooled to a temporary file first (see uploadSrc).
 func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
-	return nil, errors.New("not implemented yet")
+	remote := src.Remote()
+	leaf, dirID, err := f.dirCache.FindPath(ctx, remote, true)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.uploadSrc(ctx, in, src, leaf, dirID)
+	if err != nil {
+		return nil, err
+	}
+	return f.newObjectWithInfo(ctx, remote, info)
+}
+
+// PutStream uploads in, of unknown size, to the remote path given by src.
+// It is Put: data of unknown size is spooled to find its size and CRC32.
+func (f *Fs) PutStream(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
+	return f.Put(ctx, in, src, options...)
 }
 
 // NewObject finds the Object at remote. If it can't be found it returns the

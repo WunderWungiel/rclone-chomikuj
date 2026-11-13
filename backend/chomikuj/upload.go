@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/fserrors"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/lib/readers"
 	"github.com/rclone/rclone/lib/rest"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
@@ -280,4 +284,58 @@ func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (
 		return nil, fmt.Errorf("uploaded %q but couldn't find it in its folder", leaf)
 	}
 	return found, nil
+}
+
+// spool copies in to a temporary file, working out its size and CRC32 (in
+// API form) on the way. The file is returned rewound; the caller must
+// close and remove it.
+func spool(ctx context.Context, in io.Reader) (file *os.File, size int64, crc string, err error) {
+	file, err = os.CreateTemp("", "rclone-chomikuj-upload-*")
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("couldn't make temporary file for upload: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
+			file = nil
+		}
+	}()
+	hasher := crc32.NewIEEE()
+	size, err = io.Copy(io.MultiWriter(file, hasher), readers.NewContextReader(ctx, in))
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("couldn't spool upload to temporary file: %w", err)
+	}
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, "", fmt.Errorf("couldn't rewind temporary file: %w", err)
+	}
+	return file, size, crc32String(hasher.Sum32()), nil
+}
+
+// uploadSrc uploads in, described by src, as leaf into dirID. The upload
+// needs the size and CRC32 up front: if src doesn't know both, in is
+// spooled to a temporary file first.
+func (f *Fs) uploadSrc(ctx context.Context, in io.Reader, src fs.ObjectInfo, leaf, dirID string) (*api.File, error) {
+	size := src.Size()
+	crc := ""
+	if size >= 0 {
+		if sum, err := src.Hash(ctx, hash.CRC32); err == nil && sum != "" {
+			crc = normaliseCRC(sum)
+		}
+	}
+	if crc == "" {
+		fs.Debugf(src, "Spooling to a temporary file to find size and CRC32")
+		file, spooledSize, spooledCRC, err := spool(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			_ = file.Close()
+			if err := os.Remove(file.Name()); err != nil {
+				fs.Errorf(src, "Failed to remove temporary file: %v", err)
+			}
+		}()
+		in, size, crc = file, spooledSize, spooledCRC
+	}
+	return f.upload(ctx, in, leaf, dirID, size, crc)
 }
