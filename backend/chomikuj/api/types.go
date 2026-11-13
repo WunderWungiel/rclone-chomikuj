@@ -202,3 +202,26 @@ type DeleteRequest struct {
 	Files   []int64 `json:"Files"`
 	Folders []int64 `json:"Folders"`
 }
+
+// MoveRequest is the body of POST /api/v3/files/move. It moves files and
+// folders (by numeric ID) between folders (by string ID). Both arrays are
+// always sent, empty rather than null.
+type MoveRequest struct {
+	SourceFolderID ID      `json:"SourceFolderId"`
+	TargetFolderID ID      `json:"TargetFolderId"`
+	Files          []int64 `json:"Files"`
+	Folders        []int64 `json:"Folders"`
+}
+
+// RenameFileRequest is the body of POST /api/v3/files/changeName. FileName
+// is the new name without the extension, which can't be changed.
+type RenameFileRequest struct {
+	FileID   int64  `json:"FileId"`
+	FileName string `json:"FileName"`
+}
+
+// RenameFolderRequest is the body of POST /api/v3/folders/changeName.
+type RenameFolderRequest struct {
+	FolderID   ID     `json:"FolderId"`
+	FolderName string `json:"FolderName"`
+}

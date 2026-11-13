@@ -61,6 +61,10 @@ type fakeTree struct {
 	chunkStatus map[int]int
 	// deleted records the IDs sent to files/delete.
 	deletedFiles, deletedFolders []int64
+	// moves, fileRenames and folderRenames record the mutation calls.
+	moves         []api.MoveRequest
+	fileRenames   []api.RenameFileRequest
+	folderRenames []api.RenameFolderRequest
 }
 
 // fakeUpload is an upload session: the bytes received so far.
@@ -368,6 +372,88 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 							ft.folders[parent] = append(folders[:i:i], folders[i+1:]...)
 							break
 						}
+					}
+				}
+			}
+			writeJSON(w, map[string]any{})
+		case r.Method == "POST" && r.URL.Path == "/api/v3/files/move":
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Errorf("bad move body %s: %v", body, err)
+			}
+			for _, k := range []string{"SourceFolderId", "TargetFolderId"} {
+				if _, ok := raw[k].(string); !ok {
+					t.Errorf("move %s not a string: %s", k, body)
+				}
+			}
+			for _, k := range []string{"Files", "Folders"} {
+				if _, ok := raw[k].([]any); !ok {
+					t.Errorf("move %s must be a non-null array: %s", k, body)
+				}
+			}
+			var req api.MoveRequest
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Errorf("bad move body %s: %v", body, err)
+			}
+			ft.moves = append(ft.moves, req)
+			src, dst := string(req.SourceFolderID), string(req.TargetFolderID)
+			if _, ok := ft.known(dst); !ok {
+				writeAPIError(w, 404, 0, "no such folder")
+				return
+			}
+			for _, id := range req.Files {
+				for i, fi := range ft.files[src] {
+					if fi.FileID == id {
+						ft.files[src] = append(ft.files[src][:i:i], ft.files[src][i+1:]...)
+						ft.files[dst] = append(ft.files[dst], fi)
+						break
+					}
+				}
+			}
+			for _, id := range req.Folders {
+				for i, fo := range ft.folders[src] {
+					if string(fo.ID) == strconv.FormatInt(id, 10) {
+						ft.folders[src] = append(ft.folders[src][:i:i], ft.folders[src][i+1:]...)
+						ft.folders[dst] = append(ft.folders[dst], fo)
+						break
+					}
+				}
+			}
+			writeJSON(w, map[string]any{})
+		case r.Method == "POST" && r.URL.Path == "/api/v3/files/changeName":
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Errorf("bad changeName body %s: %v", body, err)
+			}
+			if _, ok := raw["FileId"].(float64); !ok {
+				t.Errorf("changeName FileId not a number: %s", body)
+			}
+			var req api.RenameFileRequest
+			_ = json.Unmarshal(body, &req)
+			ft.fileRenames = append(ft.fileRenames, req)
+			for parent := range ft.files {
+				for i := range ft.files[parent] {
+					if ft.files[parent][i].FileID == req.FileID {
+						ft.files[parent][i].FileName = req.FileName
+					}
+				}
+			}
+			writeJSON(w, map[string]any{})
+		case r.Method == "POST" && r.URL.Path == "/api/v3/folders/changeName":
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Errorf("bad folder changeName body %s: %v", body, err)
+			}
+			if _, ok := raw["FolderId"].(string); !ok {
+				t.Errorf("folders/changeName FolderId not a string: %s", body)
+			}
+			var req api.RenameFolderRequest
+			_ = json.Unmarshal(body, &req)
+			ft.folderRenames = append(ft.folderRenames, req)
+			for parent := range ft.folders {
+				for i := range ft.folders[parent] {
+					if ft.folders[parent][i].ID == req.FolderID {
+						ft.folders[parent][i].Name = req.FolderName
 					}
 				}
 			}
