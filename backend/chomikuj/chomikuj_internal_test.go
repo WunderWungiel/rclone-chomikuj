@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -608,4 +610,34 @@ func TestListPageCap(t *testing.T) {
 	err := f.listAll(context.Background(), "0", func(listItem) bool { return false })
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "too many pages")
+}
+
+func TestCRCFormat(t *testing.T) {
+	assert.Equal(t, "e8b7be43", crc32String(crc32.ChecksumIEEE([]byte("a"))))
+	assert.Equal(t, "0", crc32String(0))
+
+	// Find an input whose CRC32 has a leading zero nibble: it must not
+	// be padded, like Python's format(crc, "x").
+	var in []byte
+	var sum uint32
+	for i := 0; ; i++ {
+		in = []byte(strconv.Itoa(i))
+		if sum = crc32.ChecksumIEEE(in); sum < 0x10000000 {
+			break
+		}
+	}
+	got := crc32String(sum)
+	assert.Less(t, len(got), 8, "CRC %08x of %q must not be zero-padded", sum, in)
+	assert.NotEqual(t, byte('0'), got[0])
+	assert.Equal(t, strconv.FormatUint(uint64(sum), 16), got)
+
+	// rclone's hash.CRC32 strings are zero-padded: strip the padding.
+	h, err := hash.NewMultiHasherTypes(hash.NewHashSet(hash.CRC32))
+	require.NoError(t, err)
+	_, _ = h.Write(in)
+	padded := h.Sums()[hash.CRC32]
+	require.Len(t, padded, 8)
+	assert.Equal(t, got, normaliseCRC(padded))
+	assert.Equal(t, "0", normaliseCRC("00000000"))
+	assert.Equal(t, "abcd", normaliseCRC("0000ABCD"))
 }
