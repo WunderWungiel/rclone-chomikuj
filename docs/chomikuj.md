@@ -242,6 +242,19 @@ Without `-remote` the integration test is skipped. The empty
 `fstest/testserver/init.d` directory exists only because `fstests` looks
 for it when run outside the rclone source tree.
 
+To smoke-test a mount (needs the `TestChomikuj` remote; `--vfs-cache-mode
+writes` is required because the size and CRC32 must be known before upload):
+
+```console
+mkdir -p /tmp/mnt
+./rclone mount TestChomikuj: /tmp/mnt --vfs-cache-mode writes &
+cp somefile.txt /tmp/mnt/
+ls -l /tmp/mnt
+mv /tmp/mnt/somefile.txt /tmp/mnt/renamed.txt
+rm /tmp/mnt/renamed.txt
+fusermount -u /tmp/mnt
+```
+
 To find which characters need encoding (and then fix the default
 `encoding`):
 
