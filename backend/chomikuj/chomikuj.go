@@ -327,10 +327,22 @@ func (f *Fs) deleteItems(ctx context.Context, files, folders []int64) error {
 }
 
 // Put uploads in to the remote path given by src, making any missing
-// parent folders. If src doesn't know its size or CRC32 the data is
+// parent folders. If the file already exists it is updated. If src doesn't know its size or CRC32 the data is
 // spooled to a temporary file first (see uploadSrc).
 func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
 	remote := src.Remote()
+	// An existing file of the name is replaced rather than duplicated.
+	existing, err := f.NewObject(ctx, remote)
+	switch err {
+	case nil:
+		if err := existing.Update(ctx, in, src, options...); err != nil {
+			return nil, err
+		}
+		return existing, nil
+	case fs.ErrorObjectNotFound:
+	default:
+		return nil, err
+	}
 	leaf, dirID, err := f.dirCache.FindPath(ctx, remote, true)
 	if err != nil {
 		return nil, err

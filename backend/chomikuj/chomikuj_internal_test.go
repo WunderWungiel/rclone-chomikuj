@@ -1245,3 +1245,19 @@ func TestDirMoveErrors(t *testing.T) {
 
 // foreignObject is an fs.Object that isn't an *Object.
 type foreignObject struct{ fs.Object }
+
+func TestPutExistingNameDelegatesToUpdate(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	oldID := ft.addFile("0", "f", "txt", 5)
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("f.txt", time.Now(), int64(len(data)), true, nil, nil)
+	o, err := f.Put(ctx, streamOnly(data), src)
+	require.NoError(t, err)
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "Put onto an existing name must not leave a duplicate")
+	assert.Equal(t, int64(len(data)), entries[0].Size())
+	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+}
