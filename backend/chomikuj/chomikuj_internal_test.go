@@ -289,3 +289,19 @@ func TestListStopsWhenCallbackSaysSo(t *testing.T) {
 	require.NoError(t, f.listAll(context.Background(), "0", func(listItem) bool { return true }))
 	assert.Equal(t, 1, ft.listCalls)
 }
+
+func TestFileDisplayName(t *testing.T) {
+	for _, tc := range []struct {
+		in   api.File
+		want string
+	}{
+		{api.File{FileName: "a", FileType: "txt"}, "a.txt"},
+		{api.File{FileName: "a.TXT", FileType: "txt"}, "a.TXT"},
+		{api.File{FileName: "a.txt", FileType: "TXT"}, "a.txt"},
+		{api.File{FileName: "Makefile", FileType: ""}, "Makefile"},
+		{api.File{FileName: "archive.tar", FileType: "gz"}, "archive.tar.gz"},
+		{api.File{FileName: "photo.jpg", FileType: "jpg"}, "photo.jpg"},
+	} {
+		assert.Equal(t, tc.want, fileDisplayName(&tc.in), "%+v", tc.in)
+	}
+}
