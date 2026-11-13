@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrCloudflare is returned when the API answers with a Cloudflare challenge.
@@ -41,7 +42,12 @@ func ParseError(status int, body []byte) *Error {
 	}
 	e.Message = string(body)
 	if len(e.Message) > 200 {
-		e.Message = e.Message[:200] + "..."
+		// cut on a rune boundary so the message stays valid UTF-8
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(e.Message[cut]) {
+			cut--
+		}
+		e.Message = e.Message[:cut] + "..."
 	}
 	return e
 }

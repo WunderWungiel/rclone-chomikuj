@@ -40,15 +40,15 @@ var retryErrorCodes = []int{
 }
 
 // newClientFs makes an Fs with its HTTP client and pacer set up against
-// rootURL, without logging in.
-func newClientFs(ctx context.Context, opt *Options, rootURL string) *Fs {
+// baseURL, without logging in.
+func newClientFs(ctx context.Context, opt *Options, baseURL string) *Fs {
 	// The HTTP transport stamps its configured User-Agent on every request
 	// so set ours there.
 	ctx, ci := fs.AddConfig(ctx)
 	ci.UserAgent = opt.UserAgent
 	f := &Fs{
 		opt:   *opt,
-		srv:   rest.NewClient(fshttp.NewClient(ctx)).SetRoot(rootURL),
+		srv:   rest.NewClient(fshttp.NewClient(ctx)).SetRoot(baseURL),
 		pacer: fs.NewPacer(ctx, pacer.NewDefault(pacer.MinSleep(minSleep), pacer.MaxSleep(maxSleep), pacer.DecayConstant(decayCons))),
 	}
 	f.srv.SetErrorHandler(errorHandler)
@@ -158,8 +158,8 @@ func (f *Fs) doLogin(ctx context.Context) error {
 		return fmt.Errorf("couldn't decrypt password: %w", err)
 	}
 	var resp api.LoginResponse
-	_, err = f.doCall(ctx, "POST", "/api/v3/account/login", nil,
-		&api.LoginRequest{AccountName: f.opt.Username, Password: pass}, &resp, false)
+	_, err = f.doCallKey(ctx, "POST", "/api/v3/account/login", nil,
+		&api.LoginRequest{AccountName: f.opt.Username, Password: pass}, &resp, "")
 	if err != nil {
 		return fmt.Errorf("login failed: %w", err)
 	}
@@ -223,15 +223,6 @@ func (f *Fs) call(ctx context.Context, method, path string, query [][2]string, i
 		}
 		return resp, err
 	}
-}
-
-// doCall makes a signed call; with auth it sends the current Api-Key
-func (f *Fs) doCall(ctx context.Context, method, path string, query [][2]string, in, out any, auth bool) (*http.Response, error) {
-	key := ""
-	if auth {
-		key = f.currentKey()
-	}
-	return f.doCallKey(ctx, method, path, query, in, out, key)
 }
 
 // doCallKey makes a signed call sending apiKey if not empty

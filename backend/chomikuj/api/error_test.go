@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestErrorString(t *testing.T) {
@@ -31,5 +32,16 @@ func TestParseError(t *testing.T) {
 	e = ParseError(502, []byte(`not json`))
 	if e.Status != 502 || e.Message != "not json" {
 		t.Errorf("got %+v", e)
+	}
+}
+
+func TestParseErrorTruncatesOnRuneBoundary(t *testing.T) {
+	// two-byte runes; with and without a 1-byte prefix the 200-byte cut
+	// lands on either side of a rune boundary.
+	for _, prefix := range []string{"", "x"} {
+		e := ParseError(500, []byte(prefix+strings.Repeat("ł", 150)))
+		if !utf8.ValidString(e.Message) || !strings.HasSuffix(e.Message, "...") {
+			t.Errorf("prefix %q: bad message %q", prefix, e.Message)
+		}
 	}
 }
