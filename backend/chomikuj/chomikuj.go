@@ -257,9 +257,57 @@ func (f *Fs) Mkdir(ctx context.Context, dir string) error {
 	return err
 }
 
-// Rmdir removes the directory (not implemented yet)
+// Rmdir removes the directory, which must be empty.
 func (f *Fs) Rmdir(ctx context.Context, dir string) error {
-	return errors.New("not implemented yet")
+	dirID, err := f.dirCache.FindDir(ctx, dir, false)
+	if err != nil {
+		return err
+	}
+	if dirID == accountRootID {
+		return errors.New("can't remove the account root")
+	}
+	empty := true
+	err = f.listAll(ctx, dirID, func(item listItem) bool {
+		empty = false
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !empty {
+		return fs.ErrorDirectoryNotEmpty
+	}
+	return f.deleteFolder(ctx, dir, dirID)
+}
+
+// accountRootID is the ID of the root folder of an account.
+const accountRootID = "0"
+
+// deleteFolder deletes the folder dir with ID dirID and forgets it.
+func (f *Fs) deleteFolder(ctx context.Context, dir, dirID string) error {
+	id, err := api.ID(dirID).Int64()
+	if err != nil {
+		return fmt.Errorf("bad folder ID %q: %w", dirID, err)
+	}
+	if err := f.deleteItems(ctx, nil, []int64{id}); err != nil {
+		return err
+	}
+	f.dirCache.FlushDir(dir)
+	return nil
+}
+
+// Purge deletes dir and everything in it with one call. The account root
+// can't be deleted, so for it fs.ErrorCantPurge makes rclone delete the
+// files one by one instead.
+func (f *Fs) Purge(ctx context.Context, dir string) error {
+	dirID, err := f.dirCache.FindDir(ctx, dir, false)
+	if err != nil {
+		return err
+	}
+	if dirID == accountRootID {
+		return fs.ErrorCantPurge
+	}
+	return f.deleteFolder(ctx, dir, dirID)
 }
 
 // deleteItems deletes the files and folders with the given IDs.

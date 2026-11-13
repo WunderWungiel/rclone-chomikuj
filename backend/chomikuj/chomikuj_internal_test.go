@@ -1003,3 +1003,86 @@ func TestSpoolReadErrorCleansUp(t *testing.T) {
 	require.NoError(t, rerr)
 	assert.Empty(t, left, "temporary file left behind")
 }
+
+// mutFixture is an empty root with the full fake server.
+func mutFixture(t *testing.T, root string) (*fakeTree, *Fs) {
+	ft := newFakeTree()
+	return ft, mutFs(t, ft, root)
+}
+
+func mutFs(t *testing.T, ft *fakeTree, root string) *Fs {
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, root)
+	require.NoError(t, err)
+	return f.(*Fs)
+}
+
+func TestRemove(t *testing.T) {
+	ft, _ := mutFixture(t, "")
+	id := ft.addFile("0", "a", "txt", 1)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "a.txt")
+	require.NoError(t, err)
+	require.NoError(t, o.Remove(ctx))
+	assert.Equal(t, []int64{id}, ft.deletedFiles)
+	_, err = f.NewObject(ctx, "a.txt")
+	assert.Equal(t, fs.ErrorObjectNotFound, err)
+}
+
+func TestRmdirNotEmpty(t *testing.T) {
+	ft := newFakeTree()
+	d := ft.addFolder("0", "d")
+	ft.addFile(d, "a", "txt", 1)
+	e := ft.addFolder("0", "e")
+	ft.addFolder(e, "sub")
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	assert.Equal(t, fs.ErrorDirectoryNotEmpty, f.Rmdir(ctx, "d"))
+	assert.Equal(t, fs.ErrorDirectoryNotEmpty, f.Rmdir(ctx, "e"))
+	assert.Empty(t, ft.deletedFolders)
+	assert.Empty(t, ft.deletedFiles)
+}
+
+func TestRmdirEmpty(t *testing.T) {
+	ft := newFakeTree()
+	d := ft.addFolder("0", "d")
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	require.NoError(t, f.Rmdir(ctx, "d"))
+	n, _ := strconv.ParseInt(d, 10, 64)
+	assert.Equal(t, []int64{n}, ft.deletedFolders)
+	_, err := f.List(ctx, "d")
+	assert.Equal(t, fs.ErrorDirNotFound, err)
+	assert.Equal(t, fs.ErrorDirNotFound, f.Rmdir(ctx, "d"))
+}
+
+func TestRmdirAccountRoot(t *testing.T) {
+	ft := newFakeTree()
+	f := mutFs(t, ft, "")
+	assert.Error(t, f.Rmdir(context.Background(), ""))
+	assert.Empty(t, ft.deletedFolders)
+}
+
+func TestPurgeDeletesFolder(t *testing.T) {
+	ft := newFakeTree()
+	d := ft.addFolder("0", "d")
+	sub := ft.addFolder(d, "sub")
+	ft.addFile(sub, "a", "txt", 1)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	require.NoError(t, f.Purge(ctx, "d"))
+	n, _ := strconv.ParseInt(d, 10, 64)
+	assert.Equal(t, []int64{n}, ft.deletedFolders)
+	assert.Empty(t, ft.deletedFiles)
+	_, err := f.List(ctx, "d/sub")
+	assert.Equal(t, fs.ErrorDirNotFound, err)
+}
+
+func TestPurgeRootCantPurge(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFolder("0", "d")
+	f := mutFs(t, ft, "")
+	assert.Equal(t, fs.ErrorCantPurge, f.Purge(context.Background(), ""))
+	assert.Empty(t, ft.deletedFolders)
+}

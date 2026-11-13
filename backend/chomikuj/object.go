@@ -195,14 +195,15 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	return nil
 }
 
-// Remove an object (not implemented yet)
+// Remove an object
 func (o *Object) Remove(ctx context.Context) error {
-	return errors.New("not implemented yet")
+	return o.fs.deleteItems(ctx, []int64{o.id}, nil)
 }
 
 // Check the interfaces are satisfied
 var (
 	_ fs.Fs          = (*Fs)(nil)
 	_ fs.PutStreamer = (*Fs)(nil)
+	_ fs.Purger      = (*Fs)(nil)
 	_ fs.Object      = (*Object)(nil)
 )
