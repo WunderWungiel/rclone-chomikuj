@@ -1,0 +1,1 @@
+{"Folders":[{"Id":1001,"Name":"Documents"},{"Id":1002,"Name":"Music"}],"Files":[{"FileId":2001,"FileName":"hello","FileType":"txt","Size":1048576},{"FileId":2002,"FileName":"photo.jpg","FileType":"jpg","Size":2048}],"IsNextPageAvailable":true,"Owner":"testuser","ParentId":0,"ParentName":"testuser"}
