@@ -84,3 +84,11 @@ func (p *ProbeClient) do(ctx context.Context, opts *rest.Opts) (int, http.Header
 	}
 	return resp.StatusCode, resp.Header, b, nil
 }
+
+// SetAPIKey replaces the Api-Key sent by Raw (to probe how a bad key is
+// rejected).
+func (p *ProbeClient) SetAPIKey(key string) {
+	p.f.mu.Lock()
+	defer p.f.mu.Unlock()
+	p.f.apiKey = key
+}
