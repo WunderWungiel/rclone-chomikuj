@@ -1283,3 +1283,24 @@ func TestDirMovePartialFailureFlushesCache(t *testing.T) {
 	_, err = f.List(ctx, "d2/sub")
 	assert.NoError(t, err, "the folder is now in d2 under its old name")
 }
+
+func TestFsOptionalInterfaces(t *testing.T) {
+	ft := newFakeTree()
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	var i any = f
+	_, isAbouter := i.(fs.Abouter)
+	assert.False(t, isAbouter, "About is not implemented")
+	assert.NotNil(t, f.Features().Move)
+	assert.NotNil(t, f.Features().DirMove)
+	assert.NotNil(t, f.Features().Purge)
+	assert.NotNil(t, f.Features().PutStream)
+	assert.Nil(t, f.Features().About)
+}
+
+func TestOverviewMatchesFeatures(t *testing.T) {
+	reg, err := fs.Find("chomikuj")
+	require.NoError(t, err)
+	assert.NotContains(t, reg.Overview.Features, "About")
+}

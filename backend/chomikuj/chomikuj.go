@@ -52,7 +52,6 @@ func init() {
 			Virtual:          false,
 			Remote:           "TestChomikuj:",
 			Features: []string{
-				"About",
 				"CanHaveEmptyDirectories",
 				"DirMove",
 				"Move",
