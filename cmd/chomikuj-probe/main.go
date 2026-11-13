@@ -318,7 +318,7 @@ func (p *probe) run() {
 	lr2, _ := p.list("list-root-after-delete", "0")
 	trash := false
 	for _, f := range lr2.Folders {
-		n := strings.ToLower(string(f.Name))
+		n := strings.ToLower(f.Name)
 		if strings.Contains(n, "trash") || strings.Contains(n, "kosz") || strings.Contains(n, "recycle") || strings.Contains(n, "bin") {
 			trash = true
 			p.note("Unknown 3: root folder that may be a trash: %q", f.Name)

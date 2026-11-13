@@ -53,7 +53,7 @@ func newFakeServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 			assert.Equal(t, "user", req.AccountName)
 			assert.Equal(t, "secret", req.Password)
 			n := fsrv.keyN.Add(1)
-			_, _ = w.Write([]byte(`{"ApiKey":"key` + string(rune('0'+n)) + `","AccountId":42,"AccountName":"user"}`))
+			_, _ = w.Write([]byte(`{"ApiKey":"key` + string('0'+n) + `","AccountId":42,"AccountName":"user"}`))
 			return
 		}
 		fsrv.handle(w, r, body)

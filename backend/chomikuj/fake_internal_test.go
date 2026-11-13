@@ -277,16 +277,19 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			}
 			writeJSON(w, out)
 		case r.Method == "POST" && r.URL.Path == "/api/v3/folders/create":
-			var req struct{ FolderName, ParentId string }
+			var req struct {
+				FolderName string
+				ParentID   string `json:"ParentId"`
+			}
 			if err := json.Unmarshal(body, &req); err != nil {
 				t.Errorf("bad create body %s: %v", body, err)
 			}
-			if _, ok := ft.known(req.ParentId); !ok {
+			if _, ok := ft.known(req.ParentID); !ok {
 				writeAPIError(w, 404, 0, "no such folder")
 				return
 			}
 			ft.created = append(ft.created, req.FolderName)
-			id := ft.addFolderLocked(req.ParentId, req.FolderName)
+			id := ft.addFolderLocked(req.ParentID, req.FolderName)
 			if ft.omitCreateID {
 				writeJSON(w, map[string]any{})
 				return

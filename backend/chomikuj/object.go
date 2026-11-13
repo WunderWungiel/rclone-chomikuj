@@ -40,7 +40,6 @@ type Object struct {
 	parentID string
 	size     int64
 	modTime  time.Time
-	crc32    string
 }
 
 // newObjectFromListing makes an Object from a listing entry.
