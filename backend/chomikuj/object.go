@@ -167,9 +167,32 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 	return resp.Body, nil
 }
 
-// Update the object with new content (not implemented yet)
+// Update the object with new content: the new content is uploaded under
+// the same name, then the old file is deleted if the upload made a new one.
+//
+// This assumes a same-name upload makes a second file beside the old one
+// (unknown #4, not yet checked against a real account). If the server
+// deduplicates instead (answering UploadCompleted for identical content)
+// the old file is found again with the same ID and kept. If it turns out
+// that the server refuses or renames same-name uploads, the alternative is
+// to delete the old file first and then upload, at the risk of losing it
+// when the upload fails.
 func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
-	return errors.New("not implemented yet")
+	leaf, dirID, err := o.fs.dirCache.FindPath(ctx, o.remote, true)
+	if err != nil {
+		return err
+	}
+	info, err := o.fs.uploadSrc(ctx, in, src, leaf, dirID)
+	if err != nil {
+		return err
+	}
+	if info.FileID != o.id {
+		if err := o.fs.deleteItems(ctx, []int64{o.id}, nil); err != nil {
+			return fmt.Errorf("uploaded new version but couldn't remove the old one: %w", err)
+		}
+	}
+	*o = *o.fs.newObjectFromListing(o.remote, dirID, info)
+	return nil
 }
 
 // Remove an object (not implemented yet)

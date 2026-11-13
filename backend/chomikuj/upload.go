@@ -157,7 +157,11 @@ func (r *chunkReader) chunk(offset int64) ([]byte, error) {
 	n := min(r.chunkSize, r.size-offset)
 	if r.at != nil {
 		buf := make([]byte, n)
-		if _, err := r.at.ReadAt(buf, offset); err != nil && !(err == io.EOF && n == 0) {
+		// A full read may still report io.EOF at the end of the source.
+		if m, err := r.at.ReadAt(buf, offset); m < len(buf) {
+			if err == nil {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, fmt.Errorf("couldn't read upload source at %d: %w", offset, err)
 		}
 		return buf, nil

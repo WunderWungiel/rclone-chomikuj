@@ -935,3 +935,42 @@ func TestPutWithCRCStreams(t *testing.T) {
 	assert.Equal(t, crc32String(crc32.ChecksumIEEE(data)), ft.partialCalls[0].Hash)
 	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
 }
+
+func TestUpdateReplaces(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	dir := ft.addFolder("0", "d")
+	oldID := ft.addFile(dir, "f", "txt", 5)
+	o, err := f.NewObject(ctx, "d/f.txt")
+	require.NoError(t, err)
+
+	data := testData(700000)
+	src := object.NewStaticObjectInfo("d/f.txt", time.Now(), -1, true, nil, nil)
+	require.NoError(t, o.Update(ctx, streamOnly(data), src))
+
+	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
+	entries, err := f.List(ctx, "d")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, int64(len(data)), entries[0].Size())
+	newID := entries[0].(*Object).id
+	assert.NotEqual(t, oldID, newID)
+	assert.Equal(t, newID, o.(*Object).id)
+	assert.Equal(t, int64(len(data)), o.Size())
+	assert.Equal(t, "d/f.txt", o.Remote())
+	assert.Equal(t, data, ft.fileContent(newID))
+}
+
+func TestUpdateSameIDKeepsFile(t *testing.T) {
+	// If the server deduplicates (UploadCompleted for the same file) the
+	// file found is the old one: it must not be deleted.
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	ft.addFile("0", "f", "txt", 10)
+	o, err := f.NewObject(ctx, "f.txt")
+	require.NoError(t, err)
+	ft.uploadCompleted = true
+	data := testData(10)
+	require.NoError(t, o.Update(ctx, streamOnly(data), object.NewStaticObjectInfo("f.txt", time.Now(), -1, true, nil, nil)))
+	assert.Empty(t, ft.deletedFiles)
+}
