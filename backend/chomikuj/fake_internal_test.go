@@ -65,6 +65,8 @@ type fakeTree struct {
 	moves         []api.MoveRequest
 	fileRenames   []api.RenameFileRequest
 	folderRenames []api.RenameFolderRequest
+	// failFolderRename makes folders/changeName answer 500.
+	failFolderRename bool
 }
 
 // fakeUpload is an upload session: the bytes received so far.
@@ -446,6 +448,10 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			}
 			if _, ok := raw["FolderId"].(string); !ok {
 				t.Errorf("folders/changeName FolderId not a string: %s", body)
+			}
+			if ft.failFolderRename {
+				writeAPIError(w, 400, 0, "rename failed")
+				return
 			}
 			var req api.RenameFolderRequest
 			_ = json.Unmarshal(body, &req)

@@ -1094,11 +1094,11 @@ func TestMoveSameDirRename(t *testing.T) {
 	ctx := context.Background()
 	o, err := f.NewObject(ctx, "a.txt")
 	require.NoError(t, err)
-	got, err := f.Move(ctx, o, "b.TXT")
+	got, err := f.Move(ctx, o, "b.txt")
 	require.NoError(t, err)
 	assert.Empty(t, ft.moves)
 	assert.Equal(t, []api.RenameFileRequest{{FileID: id, FileName: "b"}}, ft.fileRenames)
-	assert.Equal(t, "b.TXT", got.Remote())
+	assert.Equal(t, "b.txt", got.Remote())
 	assert.Equal(t, id, got.(*Object).id)
 	assert.Equal(t, int64(3), got.Size())
 	entries, err := f.List(ctx, "")
@@ -1138,6 +1138,8 @@ func TestMoveChangesExtension(t *testing.T) {
 	assert.Equal(t, fs.ErrorCantMove, err)
 	_, err = f.Move(ctx, o, "newdir/b.md")
 	assert.Equal(t, fs.ErrorCantMove, err)
+	_, err = f.Move(ctx, o, "b.TXT")
+	assert.Equal(t, fs.ErrorCantMove, err, "case-only extension change")
 	o, err = f.NewObject(ctx, "x")
 	require.NoError(t, err)
 	_, err = f.Move(ctx, o, "x.txt")
@@ -1260,4 +1262,24 @@ func TestPutExistingNameDelegatesToUpdate(t *testing.T) {
 	assert.Equal(t, int64(len(data)), entries[0].Size())
 	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
 	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+}
+
+func TestDirMovePartialFailureFlushesCache(t *testing.T) {
+	ft := newFakeTree()
+	d1 := ft.addFolder("0", "d1")
+	d2 := ft.addFolder("0", "d2")
+	ft.addFolder(d1, "sub")
+	ft.failFolderRename = true
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	_, err := f.List(ctx, "d1/sub") // primes the dircache
+	require.NoError(t, err)
+	require.Error(t, f.DirMove(ctx, f, "d1/sub", "d2/other"))
+	require.Len(t, ft.moves, 1)
+	assert.Equal(t, api.ID(d1), ft.moves[0].SourceFolderID)
+	assert.Equal(t, api.ID(d2), ft.moves[0].TargetFolderID)
+	_, err = f.List(ctx, "d1/sub")
+	assert.Equal(t, fs.ErrorDirNotFound, err, "stale source cache")
+	_, err = f.List(ctx, "d2/sub")
+	assert.NoError(t, err, "the folder is now in d2 under its old name")
 }

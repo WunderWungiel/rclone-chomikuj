@@ -502,7 +502,7 @@ func (f *Fs) renameFolder(ctx context.Context, id, newLeaf string) error {
 }
 
 // Move src to this remote using server-side move operations. If the name
-// changes its extension it returns fs.ErrorCantMove, since the API can't
+// changes its extension (even only its case) it returns fs.ErrorCantMove, since the API can't
 // change extensions, and rclone falls back to copy and delete.
 func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
 	srcObj, ok := src.(*Object)
@@ -513,7 +513,7 @@ func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object,
 	newLeaf := path.Base(remote)
 	_, oldExt := splitExt(oldLeaf)
 	_, newExt := splitExt(newLeaf)
-	if !strings.EqualFold(oldExt, newExt) {
+	if oldExt != newExt {
 		return nil, fs.ErrorCantMove
 	}
 	leaf, dstDirID, err := f.dirCache.FindPath(ctx, remote, true)
@@ -553,6 +553,12 @@ func (f *Fs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string
 	if err != nil {
 		return fmt.Errorf("bad folder ID %q: %w", srcID, err)
 	}
+	// Whatever happens next, the cached paths may be stale (a failed
+	// rename leaves the folder moved), so forget both.
+	defer func() {
+		srcFs.dirCache.FlushDir(srcRemote)
+		f.dirCache.FlushDir(dstRemote)
+	}()
 	if srcDirID != dstDirID {
 		if err := f.moveItems(ctx, srcDirID, dstDirID, nil, []int64{id}); err != nil {
 			return err
@@ -563,6 +569,5 @@ func (f *Fs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string
 			return err
 		}
 	}
-	srcFs.dirCache.FlushDir(srcRemote)
 	return nil
 }
