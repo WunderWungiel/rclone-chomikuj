@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/rclone/rclone/backend/overview"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configmap"
@@ -25,6 +26,30 @@ func init() {
 		Name:        "chomikuj",
 		Description: "Chomikuj.pl",
 		NewFs:       NewFs,
+		Overview: &overview.BackendConfig{
+			Backend:          "chomikuj",
+			Name:             "Chomikuj",
+			Tier:             "Tier 4",
+			Maintainers:      "Third party",
+			FeaturesScore:    1,
+			IntegrationTests: "Not run",
+			DataIntegrity:    "Size only",
+			Performance:      "Medium",
+			Adoption:         "Experimental",
+			Docs:             "Full",
+			Security:         "Medium",
+			Virtual:          false,
+			Remote:           "TestChomikuj:",
+			Features: []string{
+				"About",
+				"CanHaveEmptyDirectories",
+				"DirMove",
+				"Move",
+				"Purge",
+			},
+			Hashes:    []string{},
+			Precision: int64(fs.ModTimeNotSupported),
+		},
 		Options: []fs.Option{{
 			Name:     "username",
 			Help:     "Chomikuj account name.",
