@@ -1304,3 +1304,17 @@ func TestOverviewMatchesFeatures(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, reg.Overview.Features, "About")
 }
+
+func TestObjectID(t *testing.T) {
+	o := &Object{id: 1234567890123}
+	assert.Equal(t, "1234567890123", o.ID())
+}
+
+func TestObjectMetadata(t *testing.T) {
+	o := &Object{remote: "dir/a.txt"}
+	assert.Equal(t, "dir/a.txt", o.String())
+	assert.True(t, o.Storable())
+	assert.Equal(t, fs.ErrorCantSetModTime, o.SetModTime(context.Background(), time.Now()))
+	var nilObj *Object
+	assert.Equal(t, "<nil>", nilObj.String())
+}
