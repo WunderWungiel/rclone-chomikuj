@@ -1,0 +1,233 @@
+package chomikuj
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/rclone/rclone/fs/config/obscure"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
+)
+
+type fakeServer struct {
+	*httptest.Server
+	logins   atomic.Int32
+	requests atomic.Int32
+	// handle serves non-login requests; body is the raw request body.
+	handle func(w http.ResponseWriter, r *http.Request, body []byte)
+	// lastKey is the Api-Key issued by the latest login.
+	keyN atomic.Int32
+}
+
+func newFakeServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body []byte)) *fakeServer {
+	fsrv := &fakeServer{handle: handle}
+	fsrv.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fsrv.requests.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		// The signed string must equal the request URI as received.
+		assert.Equal(t, api.Sign(r.URL.RequestURI(), body), r.Header.Get("Token"), "bad signature for %s", r.URL.RequestURI())
+		if r.URL.Path == "/api/v3/account/login" {
+			fsrv.logins.Add(1)
+			assert.Empty(t, r.Header.Get("Api-Key"), "login must not send Api-Key")
+			var req api.LoginRequest
+			require.NoError(t, json.Unmarshal(body, &req))
+			assert.Equal(t, "user", req.AccountName)
+			assert.Equal(t, "secret", req.Password)
+			n := fsrv.keyN.Add(1)
+			_, _ = w.Write([]byte(`{"ApiKey":"key` + string(rune('0'+n)) + `","AccountId":42,"AccountName":"user"}`))
+			return
+		}
+		fsrv.handle(w, r, body)
+	}))
+	t.Cleanup(fsrv.Close)
+	return fsrv
+}
+
+func newTestFs(t *testing.T, rootURL string) *Fs {
+	opt := &Options{
+		Username:  "user",
+		Password:  obscure.MustObscure("secret"),
+		UserAgent: "android/3.8.4 (test)",
+	}
+	return newClientFs(context.Background(), opt, rootURL)
+}
+
+func TestCallSignsExactQuery(t *testing.T) {
+	var gotURI, gotUA, gotKey string
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		gotURI = r.URL.RequestURI()
+		gotUA = r.Header.Get("User-Agent")
+		gotKey = r.Header.Get("Api-Key")
+		_, _ = w.Write([]byte(`{"Owner":"x"}`))
+	})
+	f := newTestFs(t, srv.URL)
+	require.NoError(t, f.login(context.Background()))
+	assert.Equal(t, "key1", f.apiKey)
+	assert.Equal(t, "42", f.accountID)
+	assert.Equal(t, "user", f.accountName)
+
+	var out struct{ Owner string }
+	_, err := f.call(context.Background(), "GET", "/api/v3/folders", [][2]string{{"AccountId", "5"}, {"Parent", "0"}, {"page", "2"}}, nil, &out)
+	require.NoError(t, err)
+	assert.Equal(t, "x", out.Owner)
+	assert.Equal(t, "/api/v3/folders?AccountId=5&Parent=0&page=2", gotURI)
+	assert.Equal(t, "android/3.8.4 (test)", gotUA)
+	assert.Equal(t, "key1", gotKey)
+}
+
+func TestCallEscapesQueryValues(t *testing.T) {
+	var gotURI string
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		gotURI = r.URL.RequestURI()
+		_, _ = w.Write([]byte(`{}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "GET", "/api/v3/files/download", [][2]string{{"fileId", "a b&c"}}, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "/api/v3/files/download?fileId=a+b%26c", gotURI)
+}
+
+func TestCallLogsInLazily(t *testing.T) {
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		assert.Equal(t, "key1", r.Header.Get("Api-Key"))
+		_, _ = w.Write([]byte(`{}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, srv.logins.Load())
+}
+
+func TestCallBodyEncoding(t *testing.T) {
+	var got []byte
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		got = body
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		_, _ = w.Write([]byte(`{}`))
+	})
+	f := newTestFs(t, srv.URL)
+	in := map[string]any{"FolderName": "ż<&>😀\x7f", "ParentId": "0"}
+	_, err := f.call(context.Background(), "POST", "/api/v3/folders/create", nil, in, nil)
+	require.NoError(t, err)
+	// Mirrors Python json.dumps(separators=(",",":")) with ensure_ascii
+	assert.Equal(t, `{"FolderName":"\u017c<&>\ud83d\ude00\u007f","ParentId":"0"}`, string(got))
+}
+
+func TestCallRelogsOn401(t *testing.T) {
+	var n atomic.Int32
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if n.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		assert.Equal(t, "key2", r.Header.Get("Api-Key"))
+		_, _ = w.Write([]byte(`{"Owner":"ok"}`))
+	})
+	f := newTestFs(t, srv.URL)
+	var out struct{ Owner string }
+	_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, &out)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", out.Owner)
+	assert.EqualValues(t, 2, srv.logins.Load())
+}
+
+func TestCallRelogsOnlyOnce(t *testing.T) {
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"Code":99,"Message":"nope"}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, nil)
+	var e *api.Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, 401, e.Status)
+	assert.Equal(t, 99, e.Code)
+	assert.EqualValues(t, 2, srv.logins.Load())
+}
+
+func TestCallNoReloginOnPasswordRequired(t *testing.T) {
+	// Code 2
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"Code":2,"Message":"pw"}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "GET", "/api/v3/folders", nil, nil, nil)
+	var e *api.Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, 2, e.Code)
+	assert.EqualValues(t, 1, srv.logins.Load())
+	// Code 12
+	srv = newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"Code":12,"Message":"pw"}`))
+	})
+	f = newTestFs(t, srv.URL)
+	_, err = f.call(context.Background(), "GET", "/api/v3/folders", nil, nil, nil)
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, 12, e.Code)
+	assert.EqualValues(t, 1, srv.logins.Load())
+}
+
+func TestCloudflareNotRetried(t *testing.T) {
+	for name, serve := range map[string]func(w http.ResponseWriter){
+		"html": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>`))
+		},
+		"header": func(w http.ResponseWriter) {
+			w.Header().Set("cf-mitigated", "challenge")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`x`))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) { serve(w) })
+			f := newTestFs(t, srv.URL)
+			// pre-login so request count is only the call
+			require.NoError(t, f.login(context.Background()))
+			before := srv.requests.Load()
+			_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, nil)
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, api.ErrCloudflare), "got %v", err)
+			assert.EqualValues(t, 1, srv.requests.Load()-before)
+		})
+	}
+}
+
+func TestCallRetriesOn5xx(t *testing.T) {
+	var n atomic.Int32
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if n.Add(1) < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`oops`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n.Load())
+}
+
+func TestCallDecodesError(t *testing.T) {
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"Code":7,"Message":"bad thing"}`))
+	})
+	f := newTestFs(t, srv.URL)
+	_, err := f.call(context.Background(), "POST", "/api/v3/files/delete", nil, map[string]any{"Files": []int{1}}, nil)
+	var e *api.Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, api.Error{Status: 400, Code: 7, Message: "bad thing"}, *e)
+}

@@ -2,7 +2,10 @@ module github.com/wunderwungiel/rclone-chomikuj
 
 go 1.27.4
 
-require github.com/rclone/rclone v1.76.0
+require (
+	github.com/rclone/rclone v1.76.0
+	github.com/stretchr/testify v1.12.1
+)
 
 require (
 	bazil.org/fuse v0.0.0-20230120002735-62a210ff1fd5 // indirect
@@ -206,7 +209,6 @@ require (
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/stangelandcl/ppmd v0.1.1 // indirect
-	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/t3rm1n4l/go-mega v0.0.0-20260717075258-c6acd6a5bd04 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
