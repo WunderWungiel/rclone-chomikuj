@@ -6,6 +6,8 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -657,4 +659,73 @@ func TestDeleteItems(t *testing.T) {
 	entries, err := f.List(context.Background(), "")
 	require.NoError(t, err)
 	assert.Empty(t, entries)
+}
+
+func TestUploadChunkRequest(t *testing.T) {
+	var (
+		statuses []int
+		calls    int
+		gotRange string
+		gotType  string
+		gotAuth  string
+		gotField string
+		gotName  string
+		gotDisp  string
+		gotData  []byte
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		gotRange = r.Header.Get("File-Range")
+		gotType = r.Header.Get("Content-Type")
+		gotAuth = r.Header.Get("Api-Key") + r.Header.Get("Token")
+		_, params, err := mime.ParseMediaType(gotType)
+		assert.NoError(t, err)
+		part, err := multipart.NewReader(r.Body, params["boundary"]).NextPart()
+		if !assert.NoError(t, err) {
+			w.WriteHeader(400)
+			return
+		}
+		gotField, gotName, gotDisp = part.FormName(), part.FileName(), part.Header.Get("Content-Disposition")
+		gotData, _ = io.ReadAll(part)
+		w.WriteHeader(statuses[0])
+		statuses = statuses[1:]
+	}))
+	t.Cleanup(srv.Close)
+	f := newTestFs(t, srv.URL)
+	ctx := context.Background()
+
+	statuses = []int{206}
+	status, err := f.uploadChunk(ctx, srv.URL+"/up", "a?b*c:d<e>f/g\"h\\i\x01j.txt", 10, []byte("hello"))
+	require.NoError(t, err)
+	assert.Equal(t, 206, status)
+	assert.Equal(t, "10-15", gotRange)
+	assert.Regexp(t, `^multipart/form-data;boundary=\S+$`, gotType)
+	assert.Empty(t, gotAuth, "no credentials on chunk POSTs")
+	assert.Equal(t, "files[]", gotField)
+	assert.Equal(t, "a_b_c_d_e_f_g_h_i_j.txt", gotName)
+	assert.Equal(t, `form-data; name="files[]";filename="a_b_c_d_e_f_g_h_i_j.txt"`, gotDisp)
+	assert.Equal(t, []byte("hello"), gotData)
+
+	// 503 is retried by the pacer, 408 is not: it is handled by
+	// re-querying partialUpload
+	calls = 0
+	statuses = []int{503, 200}
+	status, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	require.NoError(t, err)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 2, calls)
+
+	calls = 0
+	statuses = []int{408}
+	_, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	var apiErr *api.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, 408, apiErr.Status)
+	assert.Equal(t, 1, calls)
+
+	calls = 0
+	statuses = []int{500}
+	_, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	require.Error(t, err)
+	assert.Equal(t, 1, calls)
 }
