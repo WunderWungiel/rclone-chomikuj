@@ -4,11 +4,14 @@ package chomikuj
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/lib/encoder"
+	"github.com/rclone/rclone/lib/rest"
 )
 
 const (
@@ -71,7 +74,31 @@ type Options struct {
 	RootFolderID string               `config:"root_folder_id"`
 }
 
+// Fs represents a remote Chomikuj account
+type Fs struct {
+	name  string
+	root  string
+	opt   Options
+	srv   *rest.Client
+	pacer *fs.Pacer
+
+	loginMu     sync.Mutex // serialises logins so concurrent 401s don't stampede
+	mu          sync.RWMutex
+	apiKey      string // protected by mu
+	accountID   string // protected by mu
+	accountName string // protected by mu
+}
+
 // NewFs constructs an Fs from the path, container:path
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
 	return nil, errors.New("not implemented")
 }
+
+// Name of the remote (as passed into NewFs)
+func (f *Fs) Name() string { return f.name }
+
+// Root of the remote (as passed into NewFs)
+func (f *Fs) Root() string { return f.root }
+
+// String converts this Fs to a string
+func (f *Fs) String() string { return fmt.Sprintf("Chomikuj root '%s'", f.root) }
