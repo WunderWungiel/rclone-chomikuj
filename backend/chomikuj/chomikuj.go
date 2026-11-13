@@ -436,3 +436,121 @@ func pageKey(l *api.FolderListing) string {
 	}
 	return b.String()
 }
+
+// splitExt splits a file name into stem and extension (without the dot) at
+// the last dot, as the server does: a leading dot doesn't start an extension.
+func splitExt(name string) (stem, ext string) {
+	i := strings.LastIndexByte(name, '.')
+	if i <= 0 {
+		return name, ""
+	}
+	return name[:i], name[i+1:]
+}
+
+// moveItems moves the files and folders with the given IDs from the folder
+// srcDirID to dstDirID.
+func (f *Fs) moveItems(ctx context.Context, srcDirID, dstDirID string, files, folders []int64) error {
+	req := api.MoveRequest{
+		SourceFolderID: api.ID(srcDirID),
+		TargetFolderID: api.ID(dstDirID),
+		Files:          files,
+		Folders:        folders,
+	}
+	if req.Files == nil {
+		req.Files = []int64{}
+	}
+	if req.Folders == nil {
+		req.Folders = []int64{}
+	}
+	if _, err := f.call(ctx, "POST", "/api/v3/files/move", nil, &req, nil); err != nil {
+		return fmt.Errorf("couldn't move: %w", err)
+	}
+	return nil
+}
+
+// renameFile gives the file id the name newLeaf. The API can't change the
+// extension, so only the stem is sent: the caller must have checked that
+// newLeaf has the extension the file already has.
+func (f *Fs) renameFile(ctx context.Context, id int64, newLeaf string) error {
+	stem, _ := splitExt(f.opt.Enc.FromStandardName(newLeaf))
+	req := api.RenameFileRequest{FileID: id, FileName: stem}
+	if _, err := f.call(ctx, "POST", "/api/v3/files/changeName", nil, &req, nil); err != nil {
+		return fmt.Errorf("couldn't rename file: %w", err)
+	}
+	return nil
+}
+
+// renameFolder gives the folder id the name newLeaf.
+func (f *Fs) renameFolder(ctx context.Context, id, newLeaf string) error {
+	req := api.RenameFolderRequest{FolderID: api.ID(id), FolderName: f.opt.Enc.FromStandardName(newLeaf)}
+	if _, err := f.call(ctx, "POST", "/api/v3/folders/changeName", nil, &req, nil); err != nil {
+		return fmt.Errorf("couldn't rename folder: %w", err)
+	}
+	return nil
+}
+
+// Move src to this remote using server-side move operations. If the name
+// changes its extension it returns fs.ErrorCantMove, since the API can't
+// change extensions, and rclone falls back to copy and delete.
+func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
+	srcObj, ok := src.(*Object)
+	if !ok || srcObj.fs.opt.Username != f.opt.Username {
+		return nil, fs.ErrorCantMove
+	}
+	oldLeaf := path.Base(srcObj.remote)
+	newLeaf := path.Base(remote)
+	_, oldExt := splitExt(oldLeaf)
+	_, newExt := splitExt(newLeaf)
+	if !strings.EqualFold(oldExt, newExt) {
+		return nil, fs.ErrorCantMove
+	}
+	leaf, dstDirID, err := f.dirCache.FindPath(ctx, remote, true)
+	if err != nil {
+		return nil, err
+	}
+	if dstDirID != srcObj.parentID {
+		if err := f.moveItems(ctx, srcObj.parentID, dstDirID, []int64{srcObj.id}, nil); err != nil {
+			return nil, err
+		}
+	}
+	if leaf != oldLeaf {
+		if err := f.renameFile(ctx, srcObj.id, leaf); err != nil {
+			return nil, err
+		}
+	}
+	dst := *srcObj
+	dst.fs = f
+	dst.remote = remote
+	dst.parentID = dstDirID
+	return &dst, nil
+}
+
+// DirMove moves src, srcRemote to this remote at dstRemote using
+// server-side move operations. It returns fs.ErrorDirExists if the
+// destination already exists.
+func (f *Fs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string) error {
+	srcFs, ok := src.(*Fs)
+	if !ok || srcFs.opt.Username != f.opt.Username {
+		return fs.ErrorCantDirMove
+	}
+	srcID, srcDirID, srcLeaf, dstDirID, dstLeaf, err := f.dirCache.DirMove(ctx, srcFs.dirCache, srcFs.root, srcRemote, f.root, dstRemote)
+	if err != nil {
+		return err
+	}
+	id, err := api.ID(srcID).Int64()
+	if err != nil {
+		return fmt.Errorf("bad folder ID %q: %w", srcID, err)
+	}
+	if srcDirID != dstDirID {
+		if err := f.moveItems(ctx, srcDirID, dstDirID, nil, []int64{id}); err != nil {
+			return err
+		}
+	}
+	if srcLeaf != dstLeaf {
+		if err := f.renameFolder(ctx, srcID, dstLeaf); err != nil {
+			return err
+		}
+	}
+	srcFs.dirCache.FlushDir(srcRemote)
+	return nil
+}

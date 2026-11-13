@@ -1086,3 +1086,162 @@ func TestPurgeRootCantPurge(t *testing.T) {
 	assert.Equal(t, fs.ErrorCantPurge, f.Purge(context.Background(), ""))
 	assert.Empty(t, ft.deletedFolders)
 }
+
+func TestMoveSameDirRename(t *testing.T) {
+	ft := newFakeTree()
+	id := ft.addFile("0", "a", "txt", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "a.txt")
+	require.NoError(t, err)
+	got, err := f.Move(ctx, o, "b.TXT")
+	require.NoError(t, err)
+	assert.Empty(t, ft.moves)
+	assert.Equal(t, []api.RenameFileRequest{{FileID: id, FileName: "b"}}, ft.fileRenames)
+	assert.Equal(t, "b.TXT", got.Remote())
+	assert.Equal(t, id, got.(*Object).id)
+	assert.Equal(t, int64(3), got.Size())
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "b.txt", entries[0].Remote())
+}
+
+func TestMoveRenameKeepsDotsInStem(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFile("0", "a.b", "gz", 3)
+	ft.addFile("0", "noext", "", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "a.b.gz")
+	require.NoError(t, err)
+	_, err = f.Move(ctx, o, "c.d.gz")
+	require.NoError(t, err)
+	o, err = f.NewObject(ctx, "noext")
+	require.NoError(t, err)
+	_, err = f.Move(ctx, o, "other")
+	require.NoError(t, err)
+	require.Len(t, ft.fileRenames, 2)
+	assert.Equal(t, "c.d", ft.fileRenames[0].FileName)
+	assert.Equal(t, "other", ft.fileRenames[1].FileName)
+}
+
+func TestMoveChangesExtension(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFile("0", "a", "txt", 3)
+	ft.addFile("0", "x", "", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "a.txt")
+	require.NoError(t, err)
+	_, err = f.Move(ctx, o, "b.md")
+	assert.Equal(t, fs.ErrorCantMove, err)
+	_, err = f.Move(ctx, o, "newdir/b.md")
+	assert.Equal(t, fs.ErrorCantMove, err)
+	o, err = f.NewObject(ctx, "x")
+	require.NoError(t, err)
+	_, err = f.Move(ctx, o, "x.txt")
+	assert.Equal(t, fs.ErrorCantMove, err)
+	assert.Empty(t, ft.moves)
+	assert.Empty(t, ft.fileRenames)
+	assert.Empty(t, ft.created, "no destination dir may be made")
+}
+
+func TestMoveOtherDir(t *testing.T) {
+	ft := newFakeTree()
+	d1 := ft.addFolder("0", "d1")
+	d2 := ft.addFolder("0", "d2")
+	id := ft.addFile(d1, "a", "txt", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "d1/a.txt")
+	require.NoError(t, err)
+	got, err := f.Move(ctx, o, "d2/a.txt")
+	require.NoError(t, err)
+	assert.Equal(t, []api.MoveRequest{{SourceFolderID: api.ID(d1), TargetFolderID: api.ID(d2), Files: []int64{id}, Folders: []int64{}}}, ft.moves)
+	assert.Empty(t, ft.fileRenames)
+	assert.Equal(t, "d2/a.txt", got.Remote())
+	assert.Equal(t, d2, got.(*Object).parentID)
+	// with a changed leaf, into a new directory
+	got, err = f.Move(ctx, got, "new/sub/z.txt")
+	require.NoError(t, err)
+	require.Len(t, ft.moves, 2)
+	assert.Equal(t, api.ID(d2), ft.moves[1].SourceFolderID)
+	assert.Equal(t, []api.RenameFileRequest{{FileID: id, FileName: "z"}}, ft.fileRenames)
+	entries, err := f.List(ctx, "new/sub")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "new/sub/z.txt", entries[0].Remote())
+	assert.Equal(t, "new/sub/z.txt", got.Remote())
+}
+
+func TestMoveOtherFs(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFile("0", "a", "txt", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "a.txt")
+	require.NoError(t, err)
+	other := mutFs(t, newFakeTree(), "")
+	other.opt.Username = "someone"
+	_, err = other.Move(ctx, o, "a.txt")
+	assert.Equal(t, fs.ErrorCantMove, err)
+	_, err = f.Move(ctx, foreignObject{o}, "b.txt")
+	assert.Equal(t, fs.ErrorCantMove, err)
+	assert.Empty(t, ft.moves)
+	assert.Empty(t, ft.fileRenames)
+}
+
+func TestDirMove(t *testing.T) {
+	ft := newFakeTree()
+	d1 := ft.addFolder("0", "d1")
+	d2 := ft.addFolder("0", "d2")
+	sub := ft.addFolder(d1, "sub")
+	ft.addFile(sub, "a", "txt", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	// moved to another parent, same leaf
+	require.NoError(t, f.DirMove(ctx, f, "d1/sub", "d2/sub"))
+	n, _ := strconv.ParseInt(sub, 10, 64)
+	assert.Equal(t, []api.MoveRequest{{SourceFolderID: api.ID(d1), TargetFolderID: api.ID(d2), Files: []int64{}, Folders: []int64{n}}}, ft.moves)
+	assert.Empty(t, ft.folderRenames)
+	_, err := f.List(ctx, "d1/sub")
+	assert.Equal(t, fs.ErrorDirNotFound, err)
+	entries, err := f.List(ctx, "d2/sub")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+
+	// renamed in the same parent
+	require.NoError(t, f.DirMove(ctx, f, "d2/sub", "d2/renamed"))
+	assert.Len(t, ft.moves, 1, "same parent needs no move")
+	assert.Equal(t, []api.RenameFolderRequest{{FolderID: api.ID(sub), FolderName: "renamed"}}, ft.folderRenames)
+
+	// moved and renamed, creating the destination parent
+	require.NoError(t, f.DirMove(ctx, f, "d2/renamed", "new/x"))
+	assert.Len(t, ft.moves, 2)
+	require.Len(t, ft.folderRenames, 2)
+	assert.Equal(t, "x", ft.folderRenames[1].FolderName)
+	entries, err = f.List(ctx, "new/x")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+func TestDirMoveErrors(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFolder("0", "a")
+	ft.addFolder("0", "b")
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	assert.Equal(t, fs.ErrorDirExists, f.DirMove(ctx, f, "a", "b"))
+	assert.Equal(t, fs.ErrorDirNotFound, f.DirMove(ctx, f, "missing", "c"))
+	assert.Error(t, f.DirMove(ctx, f, "", "c"))
+	other := mutFs(t, newFakeTree(), "")
+	other.opt.Username = "someone"
+	assert.Equal(t, fs.ErrorCantDirMove, f.DirMove(ctx, other, "a", "z"))
+	assert.Equal(t, fs.ErrorCantDirMove, f.DirMove(ctx, nil, "a", "z"))
+	assert.Empty(t, ft.moves)
+	assert.Empty(t, ft.folderRenames)
+}
+
+// foreignObject is an fs.Object that isn't an *Object.
+type foreignObject struct{ fs.Object }
