@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 
 	"github.com/rclone/rclone/backend/overview"
@@ -13,6 +14,7 @@ import (
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/rclone/rclone/lib/rest"
+	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 const (
@@ -127,3 +129,36 @@ func (f *Fs) Root() string { return f.root }
 
 // String converts this Fs to a string
 func (f *Fs) String() string { return fmt.Sprintf("Chomikuj root '%s'", f.root) }
+
+// listItem is one entry of a folder listing: exactly one of Folder and File
+// is set.
+type listItem struct {
+	Folder *api.Folder
+	File   *api.File
+}
+
+// listAll lists the folder with ID dirID, calling fn for each entry until it
+// returns true. Pages start at 1; paging stops after a page that is empty or
+// reports no next page.
+func (f *Fs) listAll(ctx context.Context, dirID string, fn func(item listItem) (stop bool)) error {
+	for page := 1; ; page++ {
+		var out api.FolderListing
+		_, err := f.call(ctx, "GET", "/api/v3/folders", [][2]string{{"Parent", dirID}, {"page", strconv.Itoa(page)}}, nil, &out)
+		if err != nil {
+			return fmt.Errorf("couldn't list folder %q: %w", dirID, err)
+		}
+		for i := range out.Folders {
+			if fn(listItem{Folder: &out.Folders[i]}) {
+				return nil
+			}
+		}
+		for i := range out.Files {
+			if fn(listItem{File: &out.Files[i]}) {
+				return nil
+			}
+		}
+		if len(out.Folders)+len(out.Files) == 0 || !out.IsNextPageAvailable {
+			return nil
+		}
+	}
+}

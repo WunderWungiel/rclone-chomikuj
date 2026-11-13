@@ -231,3 +231,61 @@ func TestCallDecodesError(t *testing.T) {
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, api.Error{Status: 400, Code: 7, Message: "bad thing"}, *e)
 }
+
+func TestListPaginates(t *testing.T) {
+	ft := newFakeTree()
+	ft.pageSize = 2
+	ft.addFolder("0", "d1")
+	ft.addFolder("0", "d2")
+	ft.addFile("0", "a", "txt", 1)
+	ft.addFile("0", "b", "txt", 2)
+	ft.addFile("0", "c", "txt", 3)
+	srv := newFakeServer(t, ft.handle(t))
+	f := newTestFs(t, srv.URL)
+
+	var names []string
+	err := f.listAll(context.Background(), "0", func(item listItem) bool {
+		if item.Folder != nil {
+			names = append(names, item.Folder.Name)
+		} else {
+			names = append(names, item.File.FileName)
+		}
+		return false
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d1", "d2", "a", "b", "c"}, names)
+	assert.Equal(t, 3, ft.listCalls)
+}
+
+func TestListStopsOnEmptyPage(t *testing.T) {
+	// The server keeps claiming a next page; an empty page must end it.
+	var pages []string
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
+		switch page {
+		case "1":
+			_, _ = w.Write([]byte(`{"Folders":[{"Id":1,"Name":"x"}],"Files":[],"IsNextPageAvailable":true}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"Folders":[],"Files":[{"FileId":2,"FileName":"y","FileType":"","Size":1}],"IsNextPageAvailable":true}`))
+		default:
+			_, _ = w.Write([]byte(`{"Folders":[],"Files":[],"IsNextPageAvailable":true}`))
+		}
+	})
+	f := newTestFs(t, srv.URL)
+	n := 0
+	require.NoError(t, f.listAll(context.Background(), "0", func(listItem) bool { n++; return false }))
+	assert.Equal(t, 2, n)
+	assert.Equal(t, []string{"1", "2", "3"}, pages)
+}
+
+func TestListStopsWhenCallbackSaysSo(t *testing.T) {
+	ft := newFakeTree()
+	ft.pageSize = 1
+	ft.addFile("0", "a", "txt", 1)
+	ft.addFile("0", "b", "txt", 2)
+	srv := newFakeServer(t, ft.handle(t))
+	f := newTestFs(t, srv.URL)
+	require.NoError(t, f.listAll(context.Background(), "0", func(listItem) bool { return true }))
+	assert.Equal(t, 1, ft.listCalls)
+}
