@@ -155,6 +155,12 @@ type FolderListing struct {
 	ParentName          string          `json:"ParentName"` // SYNTHETIC: verify with probe
 }
 
+// CreateFolderRequest is the body of POST /api/v3/folders/create.
+type CreateFolderRequest struct {
+	FolderName string `json:"FolderName"`
+	ParentID   ID     `json:"ParentId"`
+}
+
 // CreateFolderResponse is the response of POST /api/v3/folders/create.
 // FolderId may be absent; then re-list the parent and find by name.
 type CreateFolderResponse struct {

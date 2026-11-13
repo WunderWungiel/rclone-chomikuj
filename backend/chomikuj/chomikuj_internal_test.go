@@ -9,8 +9,12 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/lib/encoder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
@@ -50,6 +54,7 @@ func newFakeServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 	return fsrv
 }
 
+// newTestFs makes a logged-out Fs with no dircache.
 func newTestFs(t *testing.T, rootURL string) *Fs {
 	opt := &Options{
 		Username:  "user",
@@ -304,4 +309,200 @@ func TestFileDisplayName(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, fileDisplayName(&tc.in), "%+v", tc.in)
 	}
+}
+
+// testNewFs builds a full Fs (as NewFs would) against the fake server.
+func testNewFs(t *testing.T, srv *fakeServer, root string) (fs.Fs, error) {
+	opt := &Options{
+		Username:     "user",
+		Password:     obscure.MustObscure("secret"),
+		UserAgent:    "android/3.8.4 (test)",
+		RootFolderID: "0",
+		Enc:          defaultEncoding,
+	}
+	return newFs(context.Background(), "test", root, opt, srv.URL)
+}
+
+var defaultEncoding = encoder.Base |
+	encoder.EncodeWin |
+	encoder.EncodeBackSlash |
+	encoder.EncodeInvalidUtf8 |
+	encoder.EncodeLeftSpace |
+	encoder.EncodeRightSpace
+
+func TestFsFeatures(t *testing.T) {
+	ft := newFakeTree()
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	assert.Equal(t, fs.ModTimeNotSupported, f.Precision())
+	assert.Equal(t, hash.Set(hash.None), f.Hashes())
+	assert.True(t, f.Features().CaseInsensitive)
+	assert.True(t, f.Features().CanHaveEmptyDirectories)
+	assert.False(t, f.Features().ReadMimeType)
+	assert.False(t, f.Features().DuplicateFiles)
+	assert.Equal(t, "test", f.Name())
+	assert.Equal(t, "", f.Root())
+}
+
+func TestMkdirCreatesNestedAndFindLeafIsCaseInsensitive(t *testing.T) {
+	ft := newFakeTree()
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	require.NoError(t, f.Mkdir(ctx, "a/b"))
+	assert.Equal(t, []string{"a", "b"}, ft.created)
+
+	// A case-different (and differently normalised) name finds the same folder.
+	f2, err := testNewFs(t, srv, "A")
+	require.NoError(t, err)
+	require.NoError(t, f2.Mkdir(ctx, "B"))
+	assert.Equal(t, []string{"a", "b"}, ft.created, "no new folder should be made")
+
+	ft.addFolder("0", "café") // decomposed e + acute
+	f3 := f.(*Fs)
+	id, found, err := f3.FindLeaf(ctx, "0", "CAFÉ")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.NotEmpty(t, id)
+
+	_, found, err = f3.FindLeaf(ctx, "0", "nope")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestCreateDirWithoutFolderIDRelists(t *testing.T) {
+	ft := newFakeTree()
+	ft.omitCreateID = true
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	id, err := f.(*Fs).CreateDir(context.Background(), "0", "New")
+	require.NoError(t, err)
+	assert.Equal(t, string(ft.folders["0"][0].ID), id)
+}
+
+func TestCreateDirReturnsFolderID(t *testing.T) {
+	ft := newFakeTree()
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	id, err := f.(*Fs).CreateDir(context.Background(), "0", "New")
+	require.NoError(t, err)
+	assert.Equal(t, string(ft.folders["0"][0].ID), id)
+}
+
+func TestEncodingRoundTrip(t *testing.T) {
+	ft := newFakeTree()
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+	const name = "a?b*:c"
+	require.NoError(t, f.Mkdir(ctx, name))
+	require.Len(t, ft.created, 1)
+	assert.NotEqual(t, name, ft.created[0], "name must be encoded on the wire")
+	assert.Equal(t, f.(*Fs).opt.Enc.FromStandardName(name), ft.created[0])
+
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, name, entries[0].Remote())
+}
+
+func TestNewFsRootIsFile(t *testing.T) {
+	ft := newFakeTree()
+	dir := ft.addFolder("0", "dir")
+	ft.addFile(dir, "file", "txt", 7)
+	srv := newFakeServer(t, ft.handle(t))
+
+	f, err := testNewFs(t, srv, "dir/file.txt")
+	assert.Equal(t, fs.ErrorIsFile, err)
+	require.NotNil(t, f)
+	assert.Equal(t, "dir", f.Root())
+	o, err := f.NewObject(context.Background(), "file.txt")
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), o.Size())
+
+	// A missing root is not an error.
+	f, err = testNewFs(t, srv, "dir/missing.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "dir/missing.txt", f.Root())
+	f, err = testNewFs(t, srv, "nodir/x")
+	require.NoError(t, err)
+	assert.Equal(t, "nodir/x", f.Root())
+}
+
+func TestNewObject(t *testing.T) {
+	ft := newFakeTree()
+	dir := ft.addFolder("0", "dir")
+	ft.addFolder("0", "sub")
+	ft.addFile("0", "hello", "txt", 1048576)
+	id := ft.addFile(dir, "photo.jpg", "jpg", 2048)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	o, err := f.NewObject(ctx, "hello.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "hello.txt", o.Remote())
+	assert.Equal(t, int64(1048576), o.Size())
+	assert.Equal(t, "hello.txt", o.String())
+	assert.True(t, o.Storable())
+	_, err = o.Hash(ctx, hash.CRC32)
+	assert.Equal(t, hash.ErrUnsupported, err)
+	assert.Equal(t, fs.ErrorCantSetModTime, o.SetModTime(ctx, time.Now()))
+
+	// case-insensitive, nested
+	o, err = f.NewObject(ctx, "DIR/Photo.JPG")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2048), o.Size())
+	assert.Equal(t, id, o.(*Object).id)
+	assert.Equal(t, dir, o.(*Object).parentID)
+
+	_, err = f.NewObject(ctx, "nothing.txt")
+	assert.Equal(t, fs.ErrorObjectNotFound, err)
+	_, err = f.NewObject(ctx, "nodir/nothing.txt")
+	assert.Equal(t, fs.ErrorObjectNotFound, err)
+	_, err = f.NewObject(ctx, "sub")
+	assert.Equal(t, fs.ErrorIsDir, err)
+}
+
+func TestList(t *testing.T) {
+	ft := newFakeTree()
+	ft.pageSize = 2
+	dir := ft.addFolder("0", "dir")
+	ft.addFolder("0", "Music")
+	ft.addFile("0", "hello", "txt", 5)
+	ft.addFile("0", "photo.jpg", "jpg", 6)
+	ft.addFile(dir, "inner", "md", 7)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, e := range entries {
+		switch e.(type) {
+		case fs.Directory:
+			got[e.Remote()] = "dir"
+		case fs.Object:
+			got[e.Remote()] = "file"
+		}
+	}
+	assert.Equal(t, map[string]string{"dir": "dir", "Music": "dir", "hello.txt": "file", "photo.jpg": "file"}, got)
+
+	entries, err = f.List(ctx, "dir")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "dir/inner.md", entries[0].Remote())
+	assert.Equal(t, int64(7), entries[0].Size())
+
+	_, err = f.List(ctx, "missing")
+	assert.Equal(t, fs.ErrorDirNotFound, err)
 }

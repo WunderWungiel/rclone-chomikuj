@@ -5,16 +5,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"path"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/rclone/rclone/backend/overview"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/rclone/rclone/fs/config/configstruct"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/lib/dircache"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/rclone/rclone/lib/rest"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -103,11 +112,13 @@ type Options struct {
 
 // Fs represents a remote Chomikuj account
 type Fs struct {
-	name  string
-	root  string
-	opt   Options
-	srv   *rest.Client
-	pacer *fs.Pacer
+	name     string
+	root     string
+	opt      Options
+	features *fs.Features
+	srv      *rest.Client
+	pacer    *fs.Pacer
+	dirCache *dircache.DirCache
 
 	loginMu     sync.Mutex // serialises logins so concurrent 401s don't stampede
 	mu          sync.RWMutex
@@ -118,7 +129,57 @@ type Fs struct {
 
 // NewFs constructs an Fs from the path, container:path
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
-	return nil, errors.New("not implemented")
+	opt := new(Options)
+	if err := configstruct.Set(m, opt); err != nil {
+		return nil, err
+	}
+	return newFs(ctx, name, root, opt, rootURL)
+}
+
+// newFs makes an Fs talking to baseURL: it logs in, finds the root folder and
+// handles root pointing at a file (returning fs.ErrorIsFile with an Fs rooted
+// at the parent).
+func newFs(ctx context.Context, name, root string, opt *Options, baseURL string) (fs.Fs, error) {
+	if opt.RootFolderID == "" {
+		opt.RootFolderID = "0"
+	}
+	root = strings.Trim(root, "/")
+	f := newClientFs(ctx, opt, baseURL)
+	f.name = name
+	f.root = root
+	f.features = (&fs.Features{
+		CaseInsensitive:         true,
+		CanHaveEmptyDirectories: true,
+	}).Fill(ctx, f)
+	if err := f.login(ctx); err != nil {
+		return nil, err
+	}
+	f.dirCache = dircache.New(root, f.opt.RootFolderID, f)
+
+	// Find the current root
+	err := f.dirCache.FindRoot(ctx, false)
+	if err == nil {
+		return f, nil
+	}
+	// Maybe the root is a file: look for it in the parent.
+	newRoot, remote := dircache.SplitPath(root)
+	oldDirCache := f.dirCache
+	f.dirCache = dircache.New(newRoot, f.opt.RootFolderID, f)
+	f.root = newRoot
+	if err := f.dirCache.FindRoot(ctx, false); err != nil {
+		// No parent either, so the root just doesn't exist yet.
+		f.dirCache, f.root = oldDirCache, root
+		return f, nil
+	}
+	if _, err := f.newObjectWithInfo(ctx, remote, nil); err != nil {
+		f.dirCache, f.root = oldDirCache, root
+		if err == fs.ErrorObjectNotFound || err == fs.ErrorIsDir {
+			return f, nil
+		}
+		return nil, err
+	}
+	// f now points at the parent
+	return f, fs.ErrorIsFile
 }
 
 // Name of the remote (as passed into NewFs)
@@ -129,6 +190,112 @@ func (f *Fs) Root() string { return f.root }
 
 // String converts this Fs to a string
 func (f *Fs) String() string { return fmt.Sprintf("Chomikuj root '%s'", f.root) }
+
+// Features returns the optional features of this Fs
+func (f *Fs) Features() *fs.Features { return f.features }
+
+// Precision returns fs.ModTimeNotSupported: no modification time has been
+// seen in the API.
+func (f *Fs) Precision() time.Duration { return fs.ModTimeNotSupported }
+
+// Hashes returns the supported hash sets: none known so far.
+func (f *Fs) Hashes() hash.Set { return hash.Set(hash.None) }
+
+// sameName compares two names the way the server does: case-insensitively
+// and ignoring Unicode normalisation form.
+func sameName(a, b string) bool {
+	return a == b || foldName(a) == foldName(b)
+}
+
+var nameFolder = cases.Fold()
+
+func foldName(s string) string {
+	return nameFolder.String(norm.NFC.String(s))
+}
+
+// FindLeaf finds a directory of name leaf in the folder with ID pathID
+func (f *Fs) FindLeaf(ctx context.Context, pathID, leaf string) (pathIDOut string, found bool, err error) {
+	err = f.listAll(ctx, pathID, func(item listItem) bool {
+		if item.Folder != nil && sameName(f.opt.Enc.ToStandardName(item.Folder.Name), leaf) {
+			pathIDOut = string(item.Folder.ID)
+			found = true
+			return true
+		}
+		return false
+	})
+	return pathIDOut, found, err
+}
+
+// CreateDir makes a directory with pathID as parent and name leaf
+func (f *Fs) CreateDir(ctx context.Context, pathID, leaf string) (newID string, err error) {
+	var out api.CreateFolderResponse
+	_, err = f.call(ctx, "POST", "/api/v3/folders/create", nil, &api.CreateFolderRequest{
+		FolderName: f.opt.Enc.FromStandardName(leaf),
+		ParentID:   api.ID(pathID),
+	}, &out)
+	if err != nil {
+		return "", fmt.Errorf("couldn't create folder %q: %w", leaf, err)
+	}
+	if out.FolderID != "" {
+		return string(out.FolderID), nil
+	}
+	// No FolderId in the response: find the new folder in the parent.
+	id, found, err := f.FindLeaf(ctx, pathID, leaf)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("created folder %q but couldn't find it again", leaf)
+	}
+	return id, nil
+}
+
+// Mkdir makes the directory (and any missing parents)
+func (f *Fs) Mkdir(ctx context.Context, dir string) error {
+	_, err := f.dirCache.FindDir(ctx, dir, true)
+	return err
+}
+
+// Rmdir removes the directory (not implemented yet)
+func (f *Fs) Rmdir(ctx context.Context, dir string) error {
+	return errors.New("not implemented yet")
+}
+
+// Put uploads an object (not implemented yet)
+func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
+	return nil, errors.New("not implemented yet")
+}
+
+// NewObject finds the Object at remote. If it can't be found it returns the
+// error fs.ErrorObjectNotFound, or fs.ErrorIsDir if remote is a directory.
+func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
+	return f.newObjectWithInfo(ctx, remote, nil)
+}
+
+// List the objects and directories in dir into entries. It returns
+// fs.ErrorDirNotFound if the directory isn't found.
+func (f *Fs) List(ctx context.Context, dir string) (entries fs.DirEntries, err error) {
+	dirID, err := f.dirCache.FindDir(ctx, dir, false)
+	if err != nil {
+		return nil, err
+	}
+	err = f.listAll(ctx, dirID, func(item listItem) bool {
+		if item.Folder != nil {
+			remote := path.Join(dir, f.opt.Enc.ToStandardName(item.Folder.Name))
+			id := string(item.Folder.ID)
+			f.dirCache.Put(remote, id)
+			entries = append(entries, fs.NewDir(remote, time.Time{}).SetID(id))
+			return false
+		}
+		remote := path.Join(dir, f.opt.Enc.ToStandardName(fileDisplayName(item.File)))
+		entries = append(entries, f.newObjectFromListing(remote, dirID, item.File))
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
 
 // listItem is one entry of a folder listing: exactly one of Folder and File
 // is set.
