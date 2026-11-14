@@ -326,31 +326,39 @@ func (f *Fs) deleteItems(ctx context.Context, files, folders []int64) error {
 }
 
 // Put uploads in to the remote path given by src, making any missing
-// parent folders. If the file already exists it is updated. If src doesn't know its size or CRC32 the data is
-// spooled to a temporary file first (see uploadSrc).
+// parent folders. If the data isn't of known size and CRC32 it is spooled
+// to a temporary file first (see uploadSrc).
+//
+// A file that already has the name is replaced rather than duplicated: the
+// upload goes up beside it, and once it is complete the older files of that
+// name, found in the same listing as the new file, are deleted.
 func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
 	remote := src.Remote()
-	// An existing file of the name is replaced rather than duplicated.
-	existing, err := f.NewObject(ctx, remote)
-	switch err {
-	case nil:
-		if err := existing.Update(ctx, in, src, options...); err != nil {
-			return nil, err
-		}
-		return existing, nil
-	case fs.ErrorObjectNotFound:
-	default:
-		return nil, err
-	}
 	leaf, dirID, err := f.dirCache.FindPath(ctx, remote, true)
 	if err != nil {
 		return nil, err
 	}
-	info, err := f.uploadSrc(ctx, in, src, leaf, dirID)
+	info, older, err := f.uploadSrc(ctx, in, src, leaf, dirID)
 	if err != nil {
 		return nil, err
 	}
+	if err := f.deleteReplaced(ctx, remote, older); err != nil {
+		return nil, err
+	}
 	return f.newObjectWithInfo(ctx, remote, info)
+}
+
+// deleteReplaced deletes the files with the given IDs, which a new upload
+// to remote replaces.
+func (f *Fs) deleteReplaced(ctx context.Context, remote string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	fs.Debugf(f, "Removing %d older file(s) replaced by %q: %v", len(ids), remote, ids)
+	if err := f.deleteItems(ctx, ids, nil); err != nil {
+		return fmt.Errorf("uploaded new version but couldn't remove the old one: %w", err)
+	}
+	return nil
 }
 
 // PutStream uploads in, of unknown size, to the remote path given by src.

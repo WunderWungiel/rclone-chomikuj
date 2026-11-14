@@ -192,7 +192,8 @@ func (r *chunkReader) chunk(offset int64) ([]byte, error) {
 }
 
 // upload uploads size bytes from in as leaf into the folder dirID and
-// returns the new file. crc is the CRC32 of the data in API form (see
+// returns the new file and the IDs of older files of the same name in
+// dirID (see findUploaded). crc is the CRC32 of the data in API form (see
 // crc32String).
 //
 // partialUpload gives the URL to send chunks to and how much the server
@@ -200,11 +201,11 @@ func (r *chunkReader) chunk(offset int64) ([]byte, error) {
 // chunk timed out (ask partialUpload again where to resume), 409 conflict,
 // 410 upload expired, 500 server error. 410 is not restarted here: the
 // error is retriable, so rclone's own retries start a fresh partialUpload.
-func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size int64, crc string) (*api.File, error) {
+func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size int64, crc string) (*api.File, []int64, error) {
 	name := f.opt.Enc.FromStandardName(leaf)
 	state, err := f.partialUpload(ctx, name, size, dirID, crc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	src := newChunkReader(in, size, int64(f.opt.ChunkSize))
 	offset := state.Chunk
@@ -212,7 +213,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 	for done := state.UploadCompleted; !done; {
 		chunk, err := src.chunk(offset)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		status, err := f.uploadChunk(ctx, state.URL, name, offset, chunk)
 		if err != nil && ctx.Err() == nil && isChunkTimeout(err) {
@@ -220,11 +221,11 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 			// the chunk, so ask it where to carry on.
 			resyncs++
 			if resyncs >= maxUploadResyncs {
-				return nil, fmt.Errorf("upload of %q timed out %d times in a row: %w", leaf, resyncs, err)
+				return nil, nil, fmt.Errorf("upload of %q timed out %d times in a row: %w", leaf, resyncs, err)
 			}
 			fs.Debugf(f, "Upload of %q at %d timed out, asking where to resume: %v", leaf, offset, err)
 			if state, err = f.partialUpload(ctx, name, size, dirID, crc); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			offset, done = state.Chunk, state.UploadCompleted
 			continue
@@ -234,14 +235,14 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 			if errors.As(err, &apiErr) {
 				switch apiErr.Status {
 				case http.StatusConflict:
-					return nil, fmt.Errorf("upload of %q failed: conflict: %w", leaf, err)
+					return nil, nil, fmt.Errorf("upload of %q failed: conflict: %w", leaf, err)
 				case http.StatusGone:
-					return nil, fmt.Errorf("upload of %q failed: upload expired: %w", leaf, err)
+					return nil, nil, fmt.Errorf("upload of %q failed: upload expired: %w", leaf, err)
 				case http.StatusInternalServerError:
-					return nil, fmt.Errorf("upload of %q failed: server error: %w", leaf, err)
+					return nil, nil, fmt.Errorf("upload of %q failed: server error: %w", leaf, err)
 				}
 			}
-			return nil, fmt.Errorf("upload of %q failed: %w", leaf, err)
+			return nil, nil, fmt.Errorf("upload of %q failed: %w", leaf, err)
 		}
 		resyncs = 0
 		switch status {
@@ -249,11 +250,11 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 			done = true
 		case http.StatusPartialContent:
 			if len(chunk) == 0 {
-				return nil, fmt.Errorf("upload of %q failed: server wants more than the %d bytes of the file", leaf, size)
+				return nil, nil, fmt.Errorf("upload of %q failed: server wants more than the %d bytes of the file", leaf, size)
 			}
 			offset += int64(len(chunk))
 		default:
-			return nil, fmt.Errorf("upload of %q failed: unexpected HTTP status %d", leaf, status)
+			return nil, nil, fmt.Errorf("upload of %q failed: unexpected HTTP status %d", leaf, status)
 		}
 	}
 	return f.findUploaded(ctx, leaf, dirID, size)
@@ -270,24 +271,33 @@ func isChunkTimeout(err error) bool {
 }
 
 // findUploaded finds the file just uploaded as leaf into dirID: the one
-// with that name and size and the highest FileId.
-func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (*api.File, error) {
-	var found *api.File
-	err := f.listAll(ctx, dirID, func(item listItem) bool {
-		if item.File != nil && item.File.Size == size &&
-			sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) &&
-			(found == nil || item.File.FileID > found.FileID) {
+// with that name and size and the highest FileId. From the same listing it
+// also returns the IDs of the older files of that name (lower FileId, any
+// size), which the upload replaces.
+func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (found *api.File, older []int64, err error) {
+	var same []int64
+	err = f.listAll(ctx, dirID, func(item listItem) bool {
+		if item.File == nil || !sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) {
+			return false
+		}
+		same = append(same, item.File.FileID)
+		if item.File.Size == size && (found == nil || item.File.FileID > found.FileID) {
 			found = item.File
 		}
 		return false
 	})
 	if err != nil {
-		return nil, fmt.Errorf("couldn't find uploaded file %q: %w", leaf, err)
+		return nil, nil, fmt.Errorf("couldn't find uploaded file %q: %w", leaf, err)
 	}
 	if found == nil {
-		return nil, fmt.Errorf("uploaded %q but couldn't find it in its folder", leaf)
+		return nil, nil, fmt.Errorf("uploaded %q but couldn't find it in its folder", leaf)
 	}
-	return found, nil
+	for _, id := range same {
+		if id < found.FileID {
+			older = append(older, id)
+		}
+	}
+	return found, older, nil
 }
 
 // spoolDir is the directory for spooled uploads: "" is the default
@@ -320,10 +330,10 @@ func spool(ctx context.Context, in io.Reader) (file *os.File, size int64, crc st
 	return tmp, size, crc32String(hasher.Sum32()), nil
 }
 
-// uploadSrc uploads in, described by src, as leaf into dirID. The upload
-// needs the size and CRC32 up front: if src doesn't know both, in is
-// spooled to a temporary file first.
-func (f *Fs) uploadSrc(ctx context.Context, in io.Reader, src fs.ObjectInfo, leaf, dirID string) (*api.File, error) {
+// uploadSrc uploads in, described by src, as leaf into dirID, returning what
+// upload returns. The upload needs the size and CRC32 up front: if src
+// doesn't know both, in is spooled to a temporary file first.
+func (f *Fs) uploadSrc(ctx context.Context, in io.Reader, src fs.ObjectInfo, leaf, dirID string) (*api.File, []int64, error) {
 	size := src.Size()
 	crc := ""
 	if size >= 0 {
@@ -335,7 +345,7 @@ func (f *Fs) uploadSrc(ctx context.Context, in io.Reader, src fs.ObjectInfo, lea
 		fs.Debugf(src, "Spooling to a temporary file to find size and CRC32")
 		file, spooledSize, spooledCRC, err := spool(ctx, in)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer func() {
 			_ = file.Close()

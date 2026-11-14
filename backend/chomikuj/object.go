@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -170,7 +171,8 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 }
 
 // Update the object with new content: the new content is uploaded under
-// the same name, then the old file is deleted if the upload made a new one.
+// the same name, then the old file (and any other older file of that name)
+// is deleted if the upload made a new one.
 //
 // This assumes a same-name upload makes a second file beside the old one
 // (unknown #4, not yet checked against a real account). If the server
@@ -184,14 +186,15 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if err != nil {
 		return err
 	}
-	info, err := o.fs.uploadSrc(ctx, in, src, leaf, dirID)
+	info, older, err := o.fs.uploadSrc(ctx, in, src, leaf, dirID)
 	if err != nil {
 		return err
 	}
-	if info.FileID != o.id {
-		if err := o.fs.deleteItems(ctx, []int64{o.id}, nil); err != nil {
-			return fmt.Errorf("uploaded new version but couldn't remove the old one: %w", err)
-		}
+	if info.FileID != o.id && !slices.Contains(older, o.id) {
+		older = append(older, o.id)
+	}
+	if err := o.fs.deleteReplaced(ctx, o.remote, older); err != nil {
+		return err
 	}
 	*o = *o.fs.newObjectFromListing(o.remote, dirID, info)
 	return nil

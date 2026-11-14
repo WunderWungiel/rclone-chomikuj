@@ -773,7 +773,7 @@ func TestUploadChunks(t *testing.T) {
 	ft, f := uploadFixture(t)
 	data := testData(1258291)
 	crc := crc32String(crc32.ChecksumIEEE(data))
-	info, err := f.upload(context.Background(), streamOnly(data), "big file.bin", "0", int64(len(data)), crc)
+	info, _, err := f.upload(context.Background(), streamOnly(data), "big file.bin", "0", int64(len(data)), crc)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"0-524288", "524288-1048576", "1048576-1258291"}, chunkRanges(ft))
 	for _, c := range ft.chunks {
@@ -801,7 +801,7 @@ func TestUploadResumesAfter408(t *testing.T) {
 			ft, f := uploadFixture(t)
 			ft.chunkStatus[2] = 408
 			data := testData(1258291)
-			info, err := f.upload(context.Background(), tc.in(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+			info, _, err := f.upload(context.Background(), tc.in(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"0-524288", "524288-1048576", "524288-1048576", "1048576-1258291"}, chunkRanges(ft))
 			assert.Len(t, ft.partialCalls, 2)
@@ -818,7 +818,7 @@ func TestUploadResumesAtServerOffset(t *testing.T) {
 	crc := crc32String(crc32.ChecksumIEEE(data))
 	// A previous attempt left 1000 bytes on the server.
 	ft.uploads[uploadKey(api.PartialUploadRequest{Name: "f.bin", Size: int64(len(data)), FolderID: "0", Hash: crc})] = &fakeUpload{id: 1, req: api.PartialUploadRequest{Name: "f.bin", Size: int64(len(data)), FolderID: "0", Hash: crc}, data: data[:1000]}
-	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc)
+	info, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"1000-525288", "525288-1049576", "1049576-1258291"}, chunkRanges(ft))
 	assert.Equal(t, data, ft.fileContent(info.FileID))
@@ -828,7 +828,7 @@ func TestUploadGivesUpAfterRepeated408(t *testing.T) {
 	ft, f := uploadFixture(t)
 	ft.chunkStatus[1], ft.chunkStatus[2], ft.chunkStatus[3] = 408, 408, 408
 	data := testData(1000)
-	_, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "timed out")
 	assert.Len(t, ft.chunks, 3)
@@ -839,7 +839,7 @@ func TestUploadChunkErrors(t *testing.T) {
 		ft, f := uploadFixture(t)
 		ft.chunkStatus[1] = status
 		data := testData(10)
-		_, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+		_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
 		require.Error(t, err, "status %d", status)
 		assert.Contains(t, err.Error(), msg)
 		assert.Len(t, ft.chunks, 1, "status %d", status)
@@ -851,7 +851,7 @@ func TestUploadAlreadyComplete(t *testing.T) {
 	data := testData(10)
 	id := ft.addFile("0", "f", "bin", int64(len(data)))
 	ft.uploadCompleted = true
-	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	info, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
 	require.NoError(t, err)
 	assert.Empty(t, ft.chunks)
 	assert.Equal(t, id, info.FileID)
@@ -859,19 +859,21 @@ func TestUploadAlreadyComplete(t *testing.T) {
 
 func TestUploadPicksHighestMatchingID(t *testing.T) {
 	ft, f := uploadFixture(t)
-	ft.addFile("0", "F", "BIN", 10)
+	oldest := ft.addFile("0", "F", "BIN", 10)
 	newer := ft.addFile("0", "f", "bin", 10)
-	ft.addFile("0", "f", "bin", 11) // wrong size
+	ft.addFile("0", "f", "bin", 11) // wrong size, but newer
+	ft.addFile("0", "g", "bin", 10) // other name
 	ft.uploadCompleted = true
 	data := testData(10)
-	info, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
+	info, older, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
 	require.NoError(t, err)
 	assert.Equal(t, newer, info.FileID)
+	assert.Equal(t, []int64{oldest}, older, "only same-name files older than the upload are replaced")
 }
 
 func TestUploadEmptyFile(t *testing.T) {
 	ft, f := uploadFixture(t)
-	info, err := f.upload(context.Background(), streamOnly(nil), "e.txt", "0", 0, "0")
+	info, _, err := f.upload(context.Background(), streamOnly(nil), "e.txt", "0", 0, "0")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"0-0"}, chunkRanges(ft))
 	assert.Equal(t, int64(0), info.Size)
@@ -1248,20 +1250,73 @@ func TestDirMoveErrors(t *testing.T) {
 // foreignObject is an fs.Object that isn't an *Object.
 type foreignObject struct{ fs.Object }
 
-func TestPutExistingNameDelegatesToUpdate(t *testing.T) {
+// listCalls returns the number of folder listings served so far.
+func (ft *fakeTree) listCallCount() int {
+	ft.mu.Lock()
+	defer ft.mu.Unlock()
+	return ft.listCalls
+}
+
+func TestPutExistingNameReplaces(t *testing.T) {
 	ft, f := uploadFixture(t)
 	ctx := context.Background()
 	oldID := ft.addFile("0", "f", "txt", 5)
+	olderID := ft.addFile("0", "F", "TXT", 7) // an earlier duplicate
+	other := ft.addFile("0", "g", "txt", 5)
 	data := testData(1000)
+	src := object.NewStaticObjectInfo("f.txt", time.Now(), int64(len(data)), true, nil, nil)
+	before := ft.listCallCount()
+	o, err := f.Put(ctx, streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, 1, ft.listCallCount()-before, "Put must list the destination once")
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, entries, 2, "Put onto an existing name must not leave a duplicate")
+	assert.ElementsMatch(t, []int64{oldID, olderID}, ft.deletedFiles)
+	assert.NotContains(t, ft.deletedFiles, other)
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+	assert.Equal(t, int64(len(data)), o.Size())
+}
+
+func TestPutNewFileListsOnce(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	ft.addFile("0", "g", "txt", 5)
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("f.txt", time.Now(), int64(len(data)), true, nil, nil)
+	before := ft.listCallCount()
+	o, err := f.Put(ctx, streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, 1, ft.listCallCount()-before, "Put of a new file must list the destination once")
+	assert.Empty(t, ft.deletedFiles)
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+}
+
+func TestPutDeduplicatedKeepsFile(t *testing.T) {
+	// If the server answers UploadCompleted for the existing file, the
+	// file found is that one and nothing is deleted.
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	id := ft.addFile("0", "f", "txt", 10)
+	ft.uploadCompleted = true
+	data := testData(10)
 	src := object.NewStaticObjectInfo("f.txt", time.Now(), int64(len(data)), true, nil, nil)
 	o, err := f.Put(ctx, streamOnly(data), src)
 	require.NoError(t, err)
-	entries, err := f.List(ctx, "")
-	require.NoError(t, err)
-	require.Len(t, entries, 1, "Put onto an existing name must not leave a duplicate")
-	assert.Equal(t, int64(len(data)), entries[0].Size())
-	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
-	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+	assert.Equal(t, id, o.(*Object).id)
+	assert.Empty(t, ft.deletedFiles)
+}
+
+func TestPutFailedUploadKeepsOld(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	ft.addFile("0", "f", "txt", 5)
+	ft.chunkStatus[1] = http.StatusConflict
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("f.txt", time.Now(), int64(len(data)), true, nil, nil)
+	_, err := f.Put(ctx, streamOnly(data), src)
+	require.Error(t, err)
+	assert.Empty(t, ft.deletedFiles)
 }
 
 func TestDirMovePartialFailureFlushesCache(t *testing.T) {
