@@ -7,8 +7,9 @@
 //	CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe
 //
 // Everything happens inside a fresh rclone-probe-<timestamp> folder, which is
-// deleted at the end. The raw output contains your ApiKey, AccountId and file
-// URLs: sanitize before copying anything into backend/chomikuj/testdata/.
+// deleted at the end, also when a step fails. The raw output contains your
+// ApiKey, AccountId and file URLs: sanitize before copying anything into
+// backend/chomikuj/testdata/.
 package main
 
 import (
@@ -16,12 +17,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"math/rand"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,15 +35,16 @@ import (
 
 const (
 	apiPrefix = "/api/v3"
-	chunkSize = 524288
 	outDir    = "testdata-raw"
 )
 
 type probe struct {
-	ctx     context.Context
-	c       *chomikuj.ProbeClient
-	n       int
-	summary []string
+	ctx         context.Context
+	c           *chomikuj.ProbeClient
+	login, pass string
+	n           int
+	summary     []string
+	badKey      bool // the Api-Key was replaced to probe Unknown 2
 }
 
 type record struct {
@@ -62,25 +63,30 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe\n(use a throwaway test account)")
 		os.Exit(2)
 	}
+	if err := realMain(login, pass); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// realMain runs the probe and prints the summary. It returns, rather than
+// exits, on errors so that the probe folder is always cleaned up.
+func realMain(login, pass string) error {
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		fatal(err)
+		return err
 	}
 	ctx := context.Background()
 	c, err := chomikuj.NewProbeClient(ctx, login, pass)
 	if err != nil {
-		fatal(err)
+		return err
 	}
-	p := &probe{ctx: ctx, c: c}
-	p.run()
+	p := &probe{ctx: ctx, c: c, login: login, pass: pass}
+	err = p.run()
 	fmt.Println("\n=== Summary (raw responses are in " + outDir + "/) ===")
 	for _, s := range p.summary {
 		fmt.Println("-", s)
 	}
-}
-
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "error:", err)
-	os.Exit(1)
+	return err
 }
 
 func (p *probe) note(format string, args ...any) {
@@ -90,7 +96,7 @@ func (p *probe) note(format string, args ...any) {
 }
 
 // save writes one record to testdata-raw/NN-step.json
-func (p *probe) save(step string, req any, status int, h http.Header, body []byte, extra string) {
+func (p *probe) save(step string, req any, status int, h http.Header, body []byte, extra string) error {
 	p.n++
 	r := record{Step: step, Request: req, Status: status, Extra: extra, Headers: map[string]string{}}
 	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cf-Mitigated", "Retry-After", "Location"} {
@@ -103,30 +109,39 @@ func (p *probe) save(step string, req any, status int, h http.Header, body []byt
 	} else {
 		r.BodyRaw = string(body)
 	}
-	b, _ := json.MarshalIndent(r, "", "  ")
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%s: %w", step, err)
+	}
 	name := filepath.Join(outDir, fmt.Sprintf("%02d-%s.json", p.n, step))
 	if err := os.WriteFile(name, b, 0o600); err != nil {
-		fatal(err)
+		return err
 	}
 	fmt.Printf("%02d %-28s HTTP %d (%d bytes)\n", p.n, step, status, len(body))
+	return nil
 }
 
 // call makes a signed API call and records it
-func (p *probe) call(step, method, path string, query [][2]string, in any) (int, []byte) {
+func (p *probe) call(step, method, path string, query [][2]string, in any) (int, []byte, error) {
 	status, h, body, err := p.c.Raw(p.ctx, method, apiPrefix+path, query, in)
 	if err != nil {
-		fatal(fmt.Errorf("%s: %w", step, err))
+		return 0, nil, fmt.Errorf("%s: %w", step, err)
 	}
-	p.save(step, map[string]any{"method": method, "path": apiPrefix + path, "query": query, "body": in}, status, h, body, "")
-	return status, body
+	if err := p.save(step, map[string]any{"method": method, "path": apiPrefix + path, "query": query, "body": in}, status, h, body, ""); err != nil {
+		return 0, nil, err
+	}
+	return status, body, nil
 }
 
-func (p *probe) list(step string, folder api.ID) (api.FolderListing, map[string]any) {
+func (p *probe) list(step string, folder api.ID) (api.FolderListing, map[string]any, error) {
 	var all api.FolderListing
 	var firstRaw map[string]any
 	for page := 1; page < 50; page++ {
-		_, body := p.call(fmt.Sprintf("%s-p%d", step, page), "GET", "/folders",
+		_, body, err := p.call(fmt.Sprintf("%s-p%d", step, page), "GET", "/folders",
 			[][2]string{{"Parent", string(folder)}, {"page", strconv.Itoa(page)}}, nil)
+		if err != nil {
+			return all, firstRaw, err
+		}
 		var l api.FolderListing
 		if err := json.Unmarshal(body, &l); err != nil {
 			p.note("%s page %d: could not decode as FolderListing: %v", step, page, err)
@@ -142,10 +157,10 @@ func (p *probe) list(step string, folder api.ID) (api.FolderListing, map[string]
 			break
 		}
 	}
-	return all, firstRaw
+	return all, firstRaw, nil
 }
 
-func (p *probe) findFile(l api.FolderListing, base string) *api.File {
+func findFile(l api.FolderListing, base string) *api.File {
 	for i, f := range l.Files {
 		if strings.HasPrefix(f.FileName, base) {
 			return &l.Files[i]
@@ -154,107 +169,194 @@ func (p *probe) findFile(l api.FolderListing, base string) *api.File {
 	return nil
 }
 
-func (p *probe) mkdir(step string, parent api.ID, name string) api.ID {
-	_, body := p.call(step, "POST", "/folders/create", nil, map[string]any{"FolderName": name, "ParentId": string(parent)})
+// describeFiles lists the files whose FileName starts with base.
+func describeFiles(l api.FolderListing, base string) []string {
+	var out []string
+	for _, f := range l.Files {
+		if strings.HasPrefix(f.FileName, base) {
+			out = append(out, fmt.Sprintf("FileName %q FileType %q (id %d, size %d)", f.FileName, f.FileType, f.FileID, f.Size))
+		}
+	}
+	return out
+}
+
+func (p *probe) mkdir(step string, parent api.ID, name string) (api.ID, error) {
+	_, body, err := p.call(step, "POST", "/folders/create", nil, map[string]any{"FolderName": name, "ParentId": string(parent)})
+	if err != nil {
+		return "", err
+	}
 	var r api.CreateFolderResponse
 	_ = json.Unmarshal(body, &r)
 	if r.FolderID != "" {
-		return r.FolderID
+		return r.FolderID, nil
 	}
 	p.note("folders/create returned no FolderId; re-listing parent to find %q", name)
-	l, _ := p.list(step+"-relist", parent)
+	l, _, err := p.list(step+"-relist", parent)
+	if err != nil {
+		return "", err
+	}
 	for _, f := range l.Folders {
 		if f.Name == name {
-			return f.ID
+			return f.ID, nil
 		}
 	}
-	fatal(fmt.Errorf("could not create/find folder %q", name))
-	return ""
+	return "", fmt.Errorf("could not create/find folder %q", name)
 }
 
-// upload does partialUpload + chunk loop, recording everything
-func (p *probe) upload(step string, folder api.ID, name string, data []byte) api.PartialUploadResponse {
+// upload does partialUpload and the chunk loop, recording everything. The
+// chunks are sent by the backend's own code (ProbeClient.UploadChunk).
+func (p *probe) upload(step string, folder api.ID, name string, data []byte) (api.PartialUploadResponse, error) {
 	req := api.PartialUploadRequest{Name: name, Size: int64(len(data)), FolderID: folder,
 		Hash: strconv.FormatUint(uint64(crc32.ChecksumIEEE(data)), 16)}
-	_, body := p.call(step+"-partial", "POST", "/files/upload/partialUpload", nil, req)
+	_, body, err := p.call(step+"-partial", "POST", "/files/upload/partialUpload", nil, req)
+	if err != nil {
+		return api.PartialUploadResponse{}, err
+	}
 	var resp api.PartialUploadResponse
 	if err := json.Unmarshal(body, &resp); err != nil || (resp.URL == "" && !resp.UploadCompleted) {
 		p.note("%s: partialUpload gave no Url and not completed (see raw)", step)
-		return resp
+		return resp, nil
 	}
 	if resp.UploadCompleted {
 		p.note("%s: partialUpload said UploadCompleted immediately (dedup/zero-byte?) Chunk=%d", step, resp.Chunk)
-		return resp
+		return resp, nil
 	}
-	start := int(resp.Chunk)
+	if resp.Chunk < 0 || resp.Chunk > int64(len(data)) {
+		p.note("%s: partialUpload reported Chunk=%d outside 0..%d; not uploading", step, resp.Chunk, len(data))
+		return resp, nil
+	}
+	start := resp.Chunk
 	for i := 0; ; i++ {
-		end := min(start+chunkSize, len(data))
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		hdr := textproto.MIMEHeader{}
-		hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files[]"; filename="%s"`, safeName(name)))
-		hdr.Set("Content-Type", "application/octet-stream")
-		part, _ := mw.CreatePart(hdr)
-		_, _ = part.Write(data[start:end])
-		_ = mw.Close()
-		status, h, rb, err := p.c.RawURL(p.ctx, "POST", resp.URL,
-			map[string]string{"File-Range": fmt.Sprintf("%d-%d", start, end)}, mw.FormDataContentType(), &buf)
+		end := min(start+chomikuj.ChunkSize, int64(len(data)))
+		status, rb, err := p.c.UploadChunk(p.ctx, resp.URL, name, start, data[start:end])
 		if err != nil {
-			fatal(fmt.Errorf("%s chunk: %w", step, err))
+			return resp, fmt.Errorf("%s chunk: %w", step, err)
 		}
-		p.save(fmt.Sprintf("%s-chunk%d", step, i), map[string]any{"url": "<upload url>", "File-Range": fmt.Sprintf("%d-%d", start, end)}, status, h, rb, "")
+		chunkStep := fmt.Sprintf("%s-chunk%d", step, i)
+		if err := p.save(chunkStep, map[string]any{"url": "<upload url>", "File-Range": fmt.Sprintf("%d-%d", start, end)}, status, http.Header{}, rb, ""); err != nil {
+			return resp, err
+		}
 		if status != 206 && status != 200 {
 			p.note("%s: chunk %d returned HTTP %d", step, i, status)
 			break
 		}
-		if status == 200 || end >= len(data) {
+		if status == 200 {
+			p.note("%s: final chunk HTTP 200 body (%d bytes): %s", step, len(rb), strconv.Quote(string(rb)))
+			break
+		}
+		if end >= int64(len(data)) {
+			p.note("%s: last chunk got HTTP 206, not 200", step)
 			break
 		}
 		start = end
 	}
-	return resp
+	return resp, nil
 }
 
-func safeName(s string) string {
-	return strings.NewReplacer("?", "_", "*", "_", ":", "_", "<", "_", ">", "_", "/", "_", `"`, "_", `\`, "_").Replace(s)
-}
-
-func (p *probe) run() {
+// run runs the probe steps inside a fresh folder, which it always tries to
+// delete afterwards.
+func (p *probe) run() (err error) {
 	// 1. login (raw capture) and root listing
-	status, h, body, err := p.c.Raw(p.ctx, "POST", apiPrefix+"/account/login", nil, map[string]string{"AccountName": os.Getenv("CHOMIKUJ_LOGIN"), "Password": os.Getenv("CHOMIKUJ_PASSWORD")})
+	status, h, body, err := p.c.Raw(p.ctx, "POST", apiPrefix+"/account/login", nil, map[string]string{"AccountName": p.login, "Password": p.pass})
 	if err != nil {
-		fatal(err)
+		return err
 	}
-	p.save("login", "(credentials omitted)", status, h, body, "")
+	if err := p.save("login", "(credentials omitted)", status, h, body, ""); err != nil {
+		return err
+	}
 	var lr map[string]any
 	_ = json.Unmarshal(body, &lr)
 	p.note("login response keys: %v; AccountId JSON type: %T", keys(lr), lr["AccountId"])
-	p.list("list-root", "0")
+	if _, _, err := p.list("list-root", "0"); err != nil {
+		return err
+	}
 
 	// 2. work inside a fresh folder; always try to clean it up
 	probeName := fmt.Sprintf("rclone-probe-%d", time.Now().Unix())
-	root := p.mkdir("create-probe-folder", "0", probeName)
+	root, err := p.mkdir("create-probe-folder", "0", probeName)
+	if err != nil {
+		return fmt.Errorf("%w (check the account root for a folder %q)", err, probeName)
+	}
 	defer func() {
-		p.call("cleanup-delete-probe-folder", "POST", "/files/delete", nil, map[string]any{"Files": []int64{}, "Folders": []int64{idInt(root)}})
-		p.list("cleanup-list-root", "0")
+		if cerr := p.cleanup(root); cerr != nil {
+			cerr = fmt.Errorf("cleanup failed, delete the folder %q (id %s) by hand: %w", probeName, root, cerr)
+			err = errors.Join(err, cerr)
+		} else if err != nil {
+			err = fmt.Errorf("%w (the probe folder %q was deleted)", err, probeName)
+		}
 	}()
-	sub := p.mkdir("create-subfolder", root, "sub")
+	return p.steps(root)
+}
+
+// cleanup deletes the probe folder, logging in again first if the
+// Api-Key was replaced.
+func (p *probe) cleanup(root api.ID) error {
+	if p.badKey {
+		_, _, lb, err := p.c.Raw(p.ctx, "POST", apiPrefix+"/account/login", nil, map[string]string{"AccountName": p.login, "Password": p.pass})
+		if err != nil {
+			return fmt.Errorf("logging in again: %w", err)
+		}
+		var l2 api.LoginResponse
+		if err := json.Unmarshal(lb, &l2); err != nil || l2.APIKey == "" {
+			return fmt.Errorf("logging in again: no ApiKey in %q", lb)
+		}
+		p.c.SetAPIKey(l2.APIKey)
+		p.badKey = false
+	}
+	id, err := idInt(root)
+	if err != nil {
+		return err
+	}
+	if _, _, err := p.call("cleanup-delete-probe-folder", "POST", "/files/delete", nil, map[string]any{"Files": []int64{}, "Folders": []int64{id}}); err != nil {
+		return err
+	}
+	_, _, err = p.list("cleanup-list-root", "0")
+	return err
+}
+
+// steps runs the probe steps in the probe folder root.
+func (p *probe) steps(root api.ID) error {
+	sub, err := p.mkdir("create-subfolder", root, "sub")
+	if err != nil {
+		return err
+	}
 
 	// 3. uploads (Unknowns 4, 5)
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	oneMiB := make([]byte, 1<<20)
 	rng.Read(oneMiB)
-	p.upload("upload-empty", root, "empty.bin", nil)
-	p.upload("upload-1mib", root, "one.bin", oneMiB)
-	r2 := p.upload("upload-1mib-dup", root, "one.bin", oneMiB)
+	if _, err := p.upload("upload-empty", root, "empty.bin", nil); err != nil {
+		return err
+	}
+	if _, err := p.upload("upload-1mib", root, "one.bin", oneMiB); err != nil {
+		return err
+	}
+	r2, err := p.upload("upload-1mib-dup", root, "one.bin", oneMiB)
+	if err != nil {
+		return err
+	}
 	if r2.UploadCompleted {
 		p.note("Unknown 4: second upload of same name+CRC32 returned UploadCompleted immediately (dedup)")
 	}
+	other := make([]byte, 1000)
+	rng.Read(other)
+	if _, err := p.upload("upload-same-name-new-content", root, "one.bin", other); err != nil {
+		return err
+	}
+	if _, err := p.upload("upload-trailing-dot", root, "dot.", []byte("trailing dot")); err != nil {
+		return err
+	}
 	huge := api.PartialUploadRequest{Name: "huge.bin", Size: 1 << 42, FolderID: root, Hash: "0"}
-	st, _ := p.call("partial-huge-size", "POST", "/files/upload/partialUpload", nil, huge)
+	st, _, err := p.call("partial-huge-size", "POST", "/files/upload/partialUpload", nil, huge)
+	if err != nil {
+		return err
+	}
 	p.note("Unknown 7: partialUpload with Size=4TiB -> HTTP %d (read the message in the raw file for any size limit)", st)
 
-	l, rawListing := p.list("list-probe-folder", root)
+	l, rawListing, err := p.list("list-probe-folder", root)
+	if err != nil {
+		return err
+	}
 	p.note("Unknown 1: listing top-level keys: %v", keys(rawListing))
 	if files, ok := rawListing["Files"].([]any); ok && len(files) > 0 {
 		if f0, ok := files[0].(map[string]any); ok {
@@ -272,50 +374,84 @@ func (p *probe) run() {
 	for _, f := range l.Files {
 		names = append(names, fmt.Sprintf("%s.%s(id %d, size %d)", f.FileName, f.FileType, f.FileID, f.Size))
 	}
-	p.note("Unknown 4: files in folder after 2x upload of one.bin: %d: %v", len(l.Files), names)
-	one := p.findFile(l, "one")
-	if p.findFile(l, "empty") != nil {
+	p.note("Unknown 4: all files in folder: %d: %v", len(l.Files), names)
+	p.note("Unknown 4: after 2x upload of one.bin (same data) then 1x with new data, files named one*: %v (duplicate, rename or dedup?)", describeFiles(l, "one"))
+	p.note("Trailing dot: upload of %q lists back as: %v", "dot.", describeFiles(l, "dot"))
+	if findFile(l, "empty") != nil {
 		p.note("Unknown 5: zero-byte upload produced a listed file")
 	} else {
 		p.note("Unknown 5: zero-byte upload produced NO listed file")
 	}
+	var one *api.File
+	for i, f := range l.Files {
+		if strings.HasPrefix(f.FileName, "one") && f.Size == int64(len(oneMiB)) {
+			one = &l.Files[i]
+			break
+		}
+	}
 	if one == nil {
-		p.note("cannot continue file steps: one.bin not listed")
-		return
+		p.note("cannot continue file steps: the 1 MiB one.bin is not listed")
+		return nil
 	}
 
 	// 4. download (Unknowns 6) with before/after transfer info
-	_, _ = p.call("transfer-before-download", "GET", "/account/transfer", nil, nil)
-	_, dbody := p.call("download-url", "GET", "/files/download", [][2]string{{"fileId", strconv.FormatInt(one.FileID, 10)}}, nil)
+	if _, _, err := p.call("transfer-before-download", "GET", "/account/transfer", nil, nil); err != nil {
+		return err
+	}
+	_, dbody, err := p.call("download-url", "GET", "/files/download", [][2]string{{"fileId", strconv.FormatInt(one.FileID, 10)}}, nil)
+	if err != nil {
+		return err
+	}
 	var dl api.DownloadResponse
 	_ = json.Unmarshal(dbody, &dl)
 	if dl.FileURL != "" {
 		st, h, rb, err := p.c.RawURL(p.ctx, "GET", dl.FileURL, map[string]string{"Range": "bytes=10-19"}, "", nil)
 		if err != nil {
-			fatal(err)
+			return fmt.Errorf("download-range: %w", err)
 		}
 		match := len(rb) == 10 && bytes.Equal(rb, oneMiB[10:20])
-		p.save("download-range", map[string]any{"Range": "bytes=10-19"}, st, h, []byte(strconv.Quote("base64:"+base64.StdEncoding.EncodeToString(rb))), fmt.Sprintf("bytes match: %v", match))
+		if err := p.save("download-range", map[string]any{"Range": "bytes=10-19"}, st, h, []byte(strconv.Quote("base64:"+base64.StdEncoding.EncodeToString(rb))), fmt.Sprintf("bytes match: %v", match)); err != nil {
+			return err
+		}
 		p.note("Range GET bytes=10-19 -> HTTP %d, %d bytes, content correct: %v", st, len(rb), match)
 	} else {
 		p.note("download URL missing (Code %d %q)", dl.Code, dl.Message)
 	}
-	_, _ = p.call("transfer-after-download", "GET", "/account/transfer", nil, nil)
+	if _, _, err := p.call("transfer-after-download", "GET", "/account/transfer", nil, nil); err != nil {
+		return err
+	}
 	p.note("Unknown 6: compare transfer-before-download and transfer-after-download raw files for a change")
 
 	// 5. renames, move
 	fid := one.FileID
-	p.call("rename-file-same-ext", "POST", "/files/changeName", nil, map[string]any{"FileId": fid, "FileName": "renamed.bin"})
-	st, _ = p.call("rename-file-new-ext", "POST", "/files/changeName", nil, map[string]any{"FileId": fid, "FileName": "renamed.dat"})
+	if _, _, err := p.call("rename-file-same-ext", "POST", "/files/changeName", nil, map[string]any{"FileId": fid, "FileName": "renamed.bin"}); err != nil {
+		return err
+	}
+	st, _, err = p.call("rename-file-new-ext", "POST", "/files/changeName", nil, map[string]any{"FileId": fid, "FileName": "renamed.dat"})
+	if err != nil {
+		return err
+	}
 	p.note("rename with changed extension -> HTTP %d", st)
-	p.call("move-file", "POST", "/files/move", nil, map[string]any{"SourceFolderId": string(root), "TargetFolderId": string(sub), "Files": []int64{fid}, "Folders": []int64{}})
-	ls, _ := p.list("list-sub-after-move", sub)
+	if _, _, err := p.call("move-file", "POST", "/files/move", nil, map[string]any{"SourceFolderId": string(root), "TargetFolderId": string(sub), "Files": []int64{fid}, "Folders": []int64{}}); err != nil {
+		return err
+	}
+	ls, _, err := p.list("list-sub-after-move", sub)
+	if err != nil {
+		return err
+	}
 	p.note("after move: sub folder has %d file(s)", len(ls.Files))
-	p.call("rename-folder", "POST", "/folders/changeName", nil, map[string]any{"FolderId": string(sub), "FolderName": "sub2"})
+	if _, _, err := p.call("rename-folder", "POST", "/folders/changeName", nil, map[string]any{"FolderId": string(sub), "FolderName": "sub2"}); err != nil {
+		return err
+	}
 
 	// 6. delete (Unknown 3)
-	p.call("delete-file", "POST", "/files/delete", nil, map[string]any{"Files": []int64{fid}, "Folders": []int64{}})
-	lr2, _ := p.list("list-root-after-delete", "0")
+	if _, _, err := p.call("delete-file", "POST", "/files/delete", nil, map[string]any{"Files": []int64{fid}, "Folders": []int64{}}); err != nil {
+		return err
+	}
+	lr2, _, err := p.list("list-root-after-delete", "0")
+	if err != nil {
+		return err
+	}
 	trash := false
 	for _, f := range lr2.Folders {
 		n := strings.ToLower(f.Name)
@@ -329,32 +465,34 @@ func (p *probe) run() {
 	}
 
 	// 7. account
-	p.call("account-info", "GET", "/account/info", nil, nil)
-	_, tb := p.call("account-transfer", "GET", "/account/transfer", nil, nil)
+	if _, _, err := p.call("account-info", "GET", "/account/info", nil, nil); err != nil {
+		return err
+	}
+	_, tb, err := p.call("account-transfer", "GET", "/account/transfer", nil, nil)
+	if err != nil {
+		return err
+	}
 	var tm map[string]any
 	_ = json.Unmarshal(tb, &tm)
 	p.note("account/transfer keys (About fields): %v", keys(tm))
 
-	// 8. Unknown 2: how a bad Api-Key is rejected
+	// 8. Unknown 2: how a bad Api-Key is rejected. cleanup logs in again.
 	p.c.SetAPIKey("invalid-key")
-	st, _ = p.call("bad-api-key", "GET", "/account/info", nil, nil)
-	p.note("Unknown 2: request with an invalid Api-Key -> HTTP %d (a real expiry can't be probed quickly; re-run later with a stored key if needed)", st)
-	// log back in so the deferred cleanup works
-	_, _, lb, err := p.c.Raw(p.ctx, "POST", apiPrefix+"/account/login", nil, map[string]string{"AccountName": os.Getenv("CHOMIKUJ_LOGIN"), "Password": os.Getenv("CHOMIKUJ_PASSWORD")})
-	if err == nil {
-		var l2 api.LoginResponse
-		if json.Unmarshal(lb, &l2) == nil {
-			p.c.SetAPIKey(l2.APIKey)
-		}
+	p.badKey = true
+	st, _, err = p.call("bad-api-key", "GET", "/account/info", nil, nil)
+	if err != nil {
+		return err
 	}
+	p.note("Unknown 2: request with an invalid Api-Key -> HTTP %d (a real expiry can't be probed quickly; re-run later with a stored key if needed)", st)
+	return nil
 }
 
-func idInt(id api.ID) int64 {
+func idInt(id api.ID) (int64, error) {
 	n, err := id.Int64()
 	if err != nil {
-		fatal(fmt.Errorf("folder id %q is not an integer: %w", id, err))
+		return 0, fmt.Errorf("folder id %q is not an integer: %w", id, err)
 	}
-	return n
+	return n, nil
 }
 
 func keys(m map[string]any) []string {
