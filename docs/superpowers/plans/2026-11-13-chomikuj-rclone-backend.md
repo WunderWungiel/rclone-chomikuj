@@ -56,7 +56,7 @@ Legacy ChomikBox API (MD5 password hash `Auth`, `Download` with `agreementInfo`/
 6. **Download quota:** `account/transfer` did not change after a 10-byte download; inconclusive (KiB resolution), so still unknown whether own downloads cost quota.
 7. **Maximum file size:** `partialUpload` accepted `Size` = 4 TiB, so there is no up-front limit.
 
-Zero-byte uploads were not part of the probe's measured facts.
+8. **Zero-byte uploads work:** `partialUpload` with `Size` 0, one chunk with `File-Range: 0-0`, and a normal final answer `{"IsSuccess":true,"FileId":<id>}`; the file is listed.
 
 ## Global Constraints
 

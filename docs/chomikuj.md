@@ -24,12 +24,14 @@ service with the probe. What is known:
   hash. The exact size in bytes is only available from a ranged download.
 - Deletes are permanent: there is no trash. Deleting a folder deletes its
   contents.
-- Several files with the same name can exist in one folder: a same-name
-  upload is never deduplicated, the server renames it (`one`, `one(1)`,
-  `one(2)`, ...).
+- A same-name upload is never deduplicated: the server stores it under a
+  new name (`one`, `one(1)`, `one(2)`), even with identical content. The
+  backend's overwrite then renames it back (see Uploads).
+- Zero-byte uploads work.
 - A name ending in a period loses the period on the server (`dot.` becomes
   `dot`).
-- An invalid API key answers `401`; the backend logs in again.
+- An invalid API key answers `401`; the backend logs in again. Whether and
+  when a key expires on its own was not measured.
 - There is no up-front file size limit (an upload of 4 TiB was accepted).
 
 Not yet known: whether downloading your own files counts against the
@@ -89,10 +91,10 @@ requests per listed file (a download URL and a 1-byte ranged GET), so
 listing large folders is slower. It is recommended for `sync` and `check`,
 which then compare sizes. The integration tests run with it on.
 
-Looking up a single file by path always fetches the exact size, and so does an object
-returned from an upload. A file that the service reports as unavailable for
-download (codes 604/605) gets size -1, with a log line, instead of
-failing the listing.
+Looking up a single file by path always fetches the exact size, and so
+does an object returned from an upload. A file that the service reports as
+unavailable for download (codes 604/605) gets size -1, with a log line,
+instead of failing the listing.
 
 ### Restricted filename characters
 
@@ -103,7 +105,8 @@ period is encoded because the server splits names at the last dot into
 name and extension and strips a trailing period (`dot.` is stored as
 `dot`), so without the encoding such a name would not round-trip. This was
 confirmed on the real service. The rest of the default set has not yet been
-checked with `rclone test info`, see Development below. Names are compared case-insensitively.
+checked with `rclone test info`, see Development below. Names are compared
+case-insensitively.
 
 ### Renames that change the extension
 
