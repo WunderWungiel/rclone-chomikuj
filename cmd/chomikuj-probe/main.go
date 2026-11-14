@@ -6,6 +6,10 @@
 //
 //	CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe
 //
+// With CHOMIKUJ_PROBE_NAMES=1 it only runs the name experiment: it creates
+// folders with non-ASCII names under four signing variants and reports
+// which ones the server accepts.
+//
 // Everything happens inside a fresh rclone-probe-<timestamp> folder, which is
 // deleted at the end, also when a step fails. The raw output contains your
 // ApiKey, AccountId and file URLs: sanitize before copying anything into
@@ -308,7 +312,61 @@ func (p *probe) run() (err error) {
 			err = fmt.Errorf("%w (the probe folder %q was deleted)", err, probeName)
 		}
 	}()
+	if os.Getenv("CHOMIKUJ_PROBE_NAMES") != "" {
+		return p.nameSteps(root)
+	}
 	return p.steps(root)
+}
+
+// probeNames are folder names with characters the backend sends as
+// \uXXXX escapes: Polish letters, and the replacement characters
+// rclone's encoder uses for a trailing space, '?', a trailing period and
+// control characters, plus one outside the BMP.
+var probeNames = []string{
+	"ascii only",
+	"zażółć gęślą jaźń",
+	"trailing space␠",
+	"hello？ sausage",
+	"dot．",
+	"ctl␀␁",
+	"emoji😀",
+}
+
+// nameSteps finds which body encoding and signed bytes the server accepts
+// for names with non-ASCII characters (folders/create answered 403
+// "Request token is invalid" for them in the integration suite), then
+// lists the folder to show how each accepted name was stored.
+func (p *probe) nameSteps(root api.ID) error {
+	variants := []string{"send-escaped-sign-escaped", "send-utf8-sign-utf8", "send-escaped-sign-utf8", "send-utf8-sign-escaped"}
+	for i, name := range probeNames {
+		var ok []string
+		for v, vname := range variants {
+			folder := fmt.Sprintf("n%d v%d %s", i, v, name)
+			in := map[string]any{"FolderName": folder, "ParentId": string(root)}
+			st, h, body, err := p.c.RawVariant(p.ctx, "POST", apiPrefix+"/folders/create", in, v)
+			if err != nil {
+				return fmt.Errorf("names %q %s: %w", name, vname, err)
+			}
+			step := fmt.Sprintf("names-%d-%s", i, vname)
+			if err := p.save(step, map[string]any{"variant": vname, "body": in}, st, h, body, ""); err != nil {
+				return err
+			}
+			if st == http.StatusOK {
+				ok = append(ok, vname)
+			}
+		}
+		p.note("name %q: accepted by %v", name, ok)
+	}
+	l, _, err := p.list("names-list", root)
+	if err != nil {
+		return err
+	}
+	var stored []string
+	for _, f := range l.Folders {
+		stored = append(stored, strconv.QuoteToASCII(f.Name))
+	}
+	p.note("names stored as: %v", stored)
+	return nil
 }
 
 // cleanup deletes the probe folder, logging in again first if the

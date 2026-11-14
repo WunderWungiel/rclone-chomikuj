@@ -1,0 +1,742 @@
+=== RUN   TestCallSignsExactQuery
+--- PASS: TestCallSignsExactQuery (0.01s)
+=== RUN   TestCallEscapesQueryValues
+--- PASS: TestCallEscapesQueryValues (0.01s)
+=== RUN   TestCallLogsInLazily
+--- PASS: TestCallLogsInLazily (0.01s)
+=== RUN   TestCallBodyEncoding
+--- PASS: TestCallBodyEncoding (0.01s)
+=== RUN   TestCallRelogsOn401
+--- PASS: TestCallRelogsOn401 (0.03s)
+=== RUN   TestCallRelogsOnlyOnce
+--- PASS: TestCallRelogsOnlyOnce (0.03s)
+=== RUN   TestCallNoReloginOnPasswordRequired
+--- PASS: TestCallNoReloginOnPasswordRequired (0.02s)
+=== RUN   TestCloudflareNotRetried
+=== RUN   TestCloudflareNotRetried/html
+=== RUN   TestCloudflareNotRetried/header
+--- PASS: TestCloudflareNotRetried (0.02s)
+    --- PASS: TestCloudflareNotRetried/html (0.01s)
+    --- PASS: TestCloudflareNotRetried/header (0.01s)
+=== RUN   TestCallRetriesOn5xx
+--- PASS: TestCallRetriesOn5xx (0.04s)
+=== RUN   TestCallDecodesError
+--- PASS: TestCallDecodesError (0.01s)
+=== RUN   TestListPaginates
+--- PASS: TestListPaginates (0.03s)
+=== RUN   TestListStopsOnEmptyPage
+--- PASS: TestListStopsOnEmptyPage (0.03s)
+=== RUN   TestListStopsWhenCallbackSaysSo
+--- PASS: TestListStopsWhenCallbackSaysSo (0.01s)
+=== RUN   TestFileDisplayName
+--- PASS: TestFileDisplayName (0.00s)
+=== RUN   TestFsFeatures
+--- PASS: TestFsFeatures (0.00s)
+=== RUN   TestMkdirCreatesNestedAndFindLeafIsCaseInsensitive
+--- PASS: TestMkdirCreatesNestedAndFindLeafIsCaseInsensitive (0.07s)
+=== RUN   TestCreateDirWithoutFolderIDRelists
+--- PASS: TestCreateDirWithoutFolderIDRelists (0.02s)
+=== RUN   TestCreateDirReturnsFolderID
+--- PASS: TestCreateDirReturnsFolderID (0.01s)
+=== RUN   TestEncodingRoundTrip
+--- PASS: TestEncodingRoundTrip (0.03s)
+=== RUN   TestNewFsRootIsFile
+--- PASS: TestNewFsRootIsFile (0.13s)
+=== RUN   TestNewObject
+--- PASS: TestNewObject (0.16s)
+=== RUN   TestList
+--- PASS: TestList (0.05s)
+=== RUN   TestListExactSize
+--- PASS: TestListExactSize (0.07s)
+=== RUN   TestSizeFromURL
+=== RUN   TestSizeFromURL/partial
+=== RUN   TestSizeFromURL/partial,_other_range
+=== RUN   TestSizeFromURL/partial,_whole_file_(real_server)
+=== RUN   TestSizeFromURL/empty_file,_206_(real_server)
+=== RUN   TestSizeFromURL/empty_file,_416
+=== RUN   TestSizeFromURL/empty_file,_200
+=== RUN   TestSizeFromURL/range_ignored
+=== RUN   TestSizeFromURL/range_ignored,_unknown_length
+=== RUN   TestSizeFromURL/416_not_empty
+=== RUN   TestSizeFromURL/bad_Content-Range
+=== RUN   TestSizeFromURL/no_Content-Range
+=== RUN   TestSizeFromURL/unexpected_status
+=== RUN   TestSizeFromURL/not_found
+--- PASS: TestSizeFromURL (0.00s)
+    --- PASS: TestSizeFromURL/partial (0.00s)
+    --- PASS: TestSizeFromURL/partial,_other_range (0.00s)
+    --- PASS: TestSizeFromURL/partial,_whole_file_(real_server) (0.00s)
+    --- PASS: TestSizeFromURL/empty_file,_206_(real_server) (0.00s)
+    --- PASS: TestSizeFromURL/empty_file,_416 (0.00s)
+    --- PASS: TestSizeFromURL/empty_file,_200 (0.00s)
+    --- PASS: TestSizeFromURL/range_ignored (0.00s)
+    --- PASS: TestSizeFromURL/range_ignored,_unknown_length (0.00s)
+    --- PASS: TestSizeFromURL/416_not_empty (0.00s)
+    --- PASS: TestSizeFromURL/bad_Content-Range (0.00s)
+    --- PASS: TestSizeFromURL/no_Content-Range (0.00s)
+    --- PASS: TestSizeFromURL/unexpected_status (0.00s)
+    --- PASS: TestSizeFromURL/not_found (0.00s)
+=== RUN   TestNewObjectSizeUnknown
+2026/11/14 10:46:50 NOTICE: odd.bin: couldn't get exact size: couldn't get size of file 5001: size unknown: unexpected answer to a ranged GET: HTTP 200, Content-Length -1, Content-Range ""
+--- PASS: TestNewObjectSizeUnknown (0.06s)
+=== RUN   TestListExactSizeUnknown
+2026/11/14 10:46:50 NOTICE: odd.bin: couldn't get exact size: couldn't get size of file 5001: size unknown: unexpected answer to a ranged GET: HTTP 200, Content-Length -1, Content-Range ""
+--- PASS: TestListExactSizeUnknown (0.05s)
+=== RUN   TestNewObjectUnavailable
+2026/11/14 10:46:50 NOTICE: gone.bin: couldn't get exact size: file unavailable (code 604: File not available)
+--- PASS: TestNewObjectUnavailable (0.05s)
+=== RUN   TestListExactSizeUnavailable
+2026/11/14 10:46:50 NOTICE: gone.bin: couldn't get exact size: file unavailable (code 604: File not available)
+--- PASS: TestListExactSizeUnavailable (0.04s)
+=== RUN   TestExactSizeOtherErrorsFail
+2026/11/14 10:46:50 NOTICE: gone.bin: couldn't get exact size: file unavailable (code 604: File not available)
+--- PASS: TestExactSizeOtherErrorsFail (0.05s)
+=== RUN   TestOpenUnknownSize
+--- PASS: TestOpenUnknownSize (0.11s)
+=== RUN   TestOpenRange
+--- PASS: TestOpenRange (0.05s)
+=== RUN   TestOpenWhole
+--- PASS: TestOpenWhole (0.05s)
+=== RUN   TestOpenUnavailable
+--- PASS: TestOpenUnavailable (0.08s)
+=== RUN   TestOpenOtherCode
+--- PASS: TestOpenOtherCode (0.04s)
+=== RUN   TestOpenFreshURL
+--- PASS: TestOpenFreshURL (0.07s)
+=== RUN   TestListDetectsPaginationLoop
+--- PASS: TestListDetectsPaginationLoop (0.02s)
+=== RUN   TestListPageCap
+--- PASS: TestListPageCap (0.05s)
+=== RUN   TestCRCFormat
+--- PASS: TestCRCFormat (0.00s)
+=== RUN   TestDeleteItems
+--- PASS: TestDeleteItems (0.03s)
+=== RUN   TestUploadChunkRequest
+--- PASS: TestUploadChunkRequest (0.06s)
+=== RUN   TestUploadChunks
+--- PASS: TestUploadChunks (0.05s)
+=== RUN   TestUploadResumesAfter408
+=== RUN   TestUploadResumesAfter408/stream
+=== RUN   TestUploadResumesAfter408/readerAt
+--- PASS: TestUploadResumesAfter408 (0.15s)
+    --- PASS: TestUploadResumesAfter408/stream (0.07s)
+    --- PASS: TestUploadResumesAfter408/readerAt (0.07s)
+=== RUN   TestUploadResumesAtServerOffset
+--- PASS: TestUploadResumesAtServerOffset (0.05s)
+=== RUN   TestUploadGivesUpAfterRepeated408
+--- PASS: TestUploadGivesUpAfterRepeated408 (0.06s)
+=== RUN   TestUploadResyncsAfter410And500
+=== RUN   TestUploadResyncsAfter410And500/410
+=== RUN   TestUploadResyncsAfter410And500/500
+--- PASS: TestUploadResyncsAfter410And500 (0.15s)
+    --- PASS: TestUploadResyncsAfter410And500/410 (0.07s)
+    --- PASS: TestUploadResyncsAfter410And500/500 (0.07s)
+=== RUN   TestUploadRetryErrorAfterRepeated500
+--- PASS: TestUploadRetryErrorAfterRepeated500 (0.06s)
+=== RUN   TestUploadResyncBudgetIsShared
+--- PASS: TestUploadResyncBudgetIsShared (0.06s)
+=== RUN   TestUploadChunkErrors
+--- PASS: TestUploadChunkErrors (0.04s)
+=== RUN   TestUploadAlreadyComplete
+--- PASS: TestUploadAlreadyComplete (0.02s)
+=== RUN   TestUploadFallbackPicksHighestID
+--- PASS: TestUploadFallbackPicksHighestID (0.02s)
+=== RUN   TestUploadFindsFileByAnsweredID
+--- PASS: TestUploadFindsFileByAnsweredID (0.03s)
+=== RUN   TestUploadAnsweredIDNotListed
+--- PASS: TestUploadAnsweredIDNotListed (0.03s)
+=== RUN   TestUploadEmptyFile
+--- PASS: TestUploadEmptyFile (0.03s)
+=== RUN   TestSpool
+--- PASS: TestSpool (0.00s)
+=== RUN   TestPutUnknownSize
+--- PASS: TestPutUnknownSize (0.11s)
+=== RUN   TestPutWithoutCRCSpools
+--- PASS: TestPutWithoutCRCSpools (0.03s)
+=== RUN   TestPutWithCRCStreams
+--- PASS: TestPutWithCRCStreams (0.03s)
+=== RUN   TestUpdateReplaces
+--- PASS: TestUpdateReplaces (0.11s)
+=== RUN   TestUpdateSameIDKeepsFile
+--- PASS: TestUpdateSameIDKeepsFile (0.05s)
+=== RUN   TestSpoolReadErrorCleansUp
+--- PASS: TestSpoolReadErrorCleansUp (0.00s)
+=== RUN   TestRemove
+--- PASS: TestRemove (0.05s)
+=== RUN   TestRmdirNotEmpty
+--- PASS: TestRmdirNotEmpty (0.04s)
+=== RUN   TestRmdirEmpty
+--- PASS: TestRmdirEmpty (0.05s)
+=== RUN   TestRmdirAccountRoot
+--- PASS: TestRmdirAccountRoot (0.02s)
+=== RUN   TestPurgeDeletesFolder
+--- PASS: TestPurgeDeletesFolder (0.03s)
+=== RUN   TestPurgeRootCantPurge
+--- PASS: TestPurgeRootCantPurge (0.00s)
+=== RUN   TestMoveSameDirRename
+--- PASS: TestMoveSameDirRename (0.05s)
+=== RUN   TestMoveRenameKeepsDotsInStem
+--- PASS: TestMoveRenameKeepsDotsInStem (0.08s)
+=== RUN   TestMoveChangesExtension
+--- PASS: TestMoveChangesExtension (0.06s)
+=== RUN   TestMoveExtensionComparedWithServerName
+--- PASS: TestMoveExtensionComparedWithServerName (0.04s)
+=== RUN   TestMoveOtherDir
+--- PASS: TestMoveOtherDir (0.13s)
+=== RUN   TestMoveOtherFs
+--- PASS: TestMoveOtherFs (0.03s)
+=== RUN   TestDirMove
+--- PASS: TestDirMove (0.18s)
+=== RUN   TestDirMoveErrors
+--- PASS: TestDirMoveErrors (0.03s)
+=== RUN   TestPutExistingNameReplaces
+--- PASS: TestPutExistingNameReplaces (0.06s)
+=== RUN   TestPutOverwriteKeepsName
+--- PASS: TestPutOverwriteKeepsName (0.05s)
+=== RUN   TestUpdateKeepsName
+--- PASS: TestUpdateKeepsName (0.08s)
+=== RUN   TestOverwriteRenameFailureNamesBoth
+--- PASS: TestOverwriteRenameFailureNamesBoth (0.05s)
+=== RUN   TestUpdateRenameFailurePointsAtNewFile
+--- PASS: TestUpdateRenameFailurePointsAtNewFile (0.12s)
+=== RUN   TestPutSizeWithoutFetch
+--- PASS: TestPutSizeWithoutFetch (0.08s)
+=== RUN   TestPutNewFileListsOnce
+--- PASS: TestPutNewFileListsOnce (0.03s)
+=== RUN   TestPutDeduplicatedKeepsFile
+--- PASS: TestPutDeduplicatedKeepsFile (0.02s)
+=== RUN   TestPutFailedUploadKeepsOld
+--- PASS: TestPutFailedUploadKeepsOld (0.02s)
+=== RUN   TestDirMovePartialFailureFlushesCache
+--- PASS: TestDirMovePartialFailureFlushesCache (0.10s)
+=== RUN   TestFsOptionalInterfaces
+--- PASS: TestFsOptionalInterfaces (0.00s)
+=== RUN   TestOverviewMatchesFeatures
+--- PASS: TestOverviewMatchesFeatures (0.00s)
+=== RUN   TestObjectID
+--- PASS: TestObjectID (0.00s)
+=== RUN   TestObjectMetadata
+--- PASS: TestObjectMetadata (0.00s)
+=== RUN   TestProbeClientUploadChunk
+--- PASS: TestProbeClientUploadChunk (0.01s)
+=== RUN   TestIntegration
+    fstests.go:464: Using remote "TestChomikuj:"
+=== RUN   TestIntegration/FsCheckWrap
+    fstests.go:505: Not a wrapping Fs
+=== RUN   TestIntegration/FsCommand
+    fstests.go:533: No commands in this remote
+=== RUN   TestIntegration/FsRmdirNotFound
+=== RUN   TestIntegration/FsString
+=== RUN   TestIntegration/FsName
+=== RUN   TestIntegration/FsRoot
+=== RUN   TestIntegration/FsRootCannotChangeHost
+=== RUN   TestIntegration/FsRmdirEmpty
+=== RUN   TestIntegration/FsMkdir
+=== RUN   TestIntegration/FsMkdir/FsMkdirRmdirSubdir
+=== RUN   TestIntegration/FsMkdir/FsListEmpty
+=== RUN   TestIntegration/FsMkdir/FsListDirEmpty
+=== RUN   TestIntegration/FsMkdir/FsListRDirEmpty
+    fstests.go:425: FS has no ListR interface
+=== RUN   TestIntegration/FsMkdir/FsListDirNotFound
+2026/11/14 10:47:07 ERROR : does not exist: error listing: directory not found
+=== RUN   TestIntegration/FsMkdir/FsListRDirNotFound
+    fstests.go:425: FS has no ListR interface
+=== RUN   TestIntegration/FsMkdir/FsEncoding
+=== RUN   TestIntegration/FsMkdir/FsEncoding/control_chars
+    fstests.go:779: testing "␀␁␂␃␄␅␆␇␈␉␊␋␌␍␎␏␐␑␒␓␔␕␖␗␘␙␚␛␜␝␞␟␡"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "␀␁␂␃␄␅␆␇␈␉␊␋␌␍␎␏␐␑␒␓␔␕␖␗␘␙␚␛␜␝␞␟␡": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/control_chars
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "␀␁␂␃␄␅␆␇␈␉␊␋␌␍␎␏␐␑␒␓␔␕␖␗␘␙␚␛␜␝␞␟␡": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/control_chars
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/dot
+    fstests.go:779: testing "．"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "．": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/dot
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "．": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/dot
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/dot_dot
+    fstests.go:779: testing "．．"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "．．": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/dot_dot
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "．．": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/dot_dot
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/punctuation
+    fstests.go:779: testing "!\"#$%&'()*+,-.／:;<=>?@[\\]^_`{|}~"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "!\"#$%&'()*+,-.／:;<=>?@[\\]^_`{|}~": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/punctuation
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "!\"#$%&'()*+,-.／:;<=>?@[\\]^_`{|}~": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/punctuation
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_space
+    fstests.go:779: testing " leading space"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder " leading space": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_space
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder " leading space": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_space
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_tilde
+    fstests.go:779: testing "~leading tilde"
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_CR
+    fstests.go:779: testing "␍leading CR"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_CR
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_LF
+    fstests.go:779: testing "␊leading LF"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_LF
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_HT
+    fstests.go:779: testing "␉leading HT"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_HT
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_VT
+    fstests.go:779: testing "␋leading VT"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_VT
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/leading_dot
+    fstests.go:779: testing ".leading dot"
+    fstest.go:299: Sleeping for 1s for list eventual consistency: 1/3
+    fstest.go:299: Sleeping for 2s for list eventual consistency: 2/3
+    fstest.go:299: Sleeping for 4s for list eventual consistency: 3/3
+    fstest.go:306: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:306
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:786
+        	Error:      	Should be true
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_dot
+        	Messages:   	listing wrong, want
+        	            	  .leading dot/.leading dot (100) got
+        	            	  
+    fstest.go:204: Not found ".leading dot/.leading dot"
+    fstest.go:207: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:207
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:311
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:786
+        	Error:      	Not equal: 
+        	            	expected: 0
+        	            	actual  : 1
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_dot
+        	Messages:   	1 objects not found
+    fstest.go:328: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:328
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:786
+        	Error:      	Not equal: 
+        	            	expected: []string{".leading dot"}
+        	            	actual  : []string{"leading CR", "leading HT", "leading LF", "leading VT"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,3 +1,6 @@
+        	            	-([]string) (len=1) {
+        	            	- (string) (len=12) ".leading dot"
+        	            	+([]string) (len=4) {
+        	            	+ (string) (len=10) "leading CR",
+        	            	+ (string) (len=10) "leading HT",
+        	            	+ (string) (len=10) "leading LF",
+        	            	+ (string) (len=10) "leading VT"
+        	            	 }
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_dot
+        	Messages:   	directories
+    fstests.go:788: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:788
+        	Error:      	Received unexpected error:
+        	            	directory not empty
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_dot
+    fstest.go:299: Sleeping for 1s for list eventual consistency: 1/3
+    fstest.go:299: Sleeping for 2s for list eventual consistency: 2/3
+    fstest.go:299: Sleeping for 4s for list eventual consistency: 3/3
+    fstest.go:328: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:328
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:789
+        	Error:      	Not equal: 
+        	            	expected: []string{}
+        	            	actual  : []string{"leading CR", "leading HT", "leading LF", "leading VT"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,2 +1,6 @@
+        	            	-([]string) {
+        	            	+([]string) (len=4) {
+        	            	+ (string) (len=10) "leading CR",
+        	            	+ (string) (len=10) "leading HT",
+        	            	+ (string) (len=10) "leading LF",
+        	            	+ (string) (len=10) "leading VT"
+        	            	 }
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/leading_dot
+        	Messages:   	directories
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_space
+    fstests.go:779: testing "trailing space "
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "trailing space ": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_space
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "trailing space ": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_space
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_CR
+    fstests.go:779: testing "trailing CR␍"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_CR
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_LF
+    fstests.go:779: testing "trailing LF␊"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_LF
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_HT
+    fstests.go:779: testing "trailing HT␉"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_HT
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_VT
+    fstests.go:779: testing "trailing VT␋"
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	couldn't start upload: no upload URL returned
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_VT
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/trailing_dot
+    fstests.go:779: testing "trailing dot."
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "trailing dot.": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_dot
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "trailing dot.": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/trailing_dot
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/invalid_UTF-8
+    fstests.go:779: testing "invalid utf-8\xfe"
+    fstests.go:780: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:780
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "invalid utf-8\xfe": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/invalid_UTF-8
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:785
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "invalid utf-8\xfe": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/invalid_UTF-8
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsEncoding/URL_encoding
+    fstests.go:779: testing "test%46.txt"
+    fstest.go:299: Sleeping for 1s for list eventual consistency: 1/3
+    fstest.go:299: Sleeping for 2s for list eventual consistency: 2/3
+    fstest.go:299: Sleeping for 4s for list eventual consistency: 3/3
+    fstest.go:328: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:328
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:786
+        	Error:      	Not equal: 
+        	            	expected: []string{"test%46.txt"}
+        	            	actual  : []string{"leading CR", "leading HT", "leading LF", "leading VT", "test%46.txt", "trailing CR", "trailing HT", "trailing LF", "trailing VT"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,3 +1,11 @@
+        	            	-([]string) (len=1) {
+        	            	- (string) (len=11) "test%46.txt"
+        	            	+([]string) (len=9) {
+        	            	+ (string) (len=10) "leading CR",
+        	            	+ (string) (len=10) "leading HT",
+        	            	+ (string) (len=10) "leading LF",
+        	            	+ (string) (len=10) "leading VT",
+        	            	+ (string) (len=11) "test%46.txt",
+        	            	+ (string) (len=11) "trailing CR",
+        	            	+ (string) (len=11) "trailing HT",
+        	            	+ (string) (len=11) "trailing LF",
+        	            	+ (string) (len=11) "trailing VT"
+        	            	 }
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/URL_encoding
+        	Messages:   	directories
+    fstest.go:299: Sleeping for 1s for list eventual consistency: 1/3
+    fstest.go:299: Sleeping for 2s for list eventual consistency: 2/3
+    fstest.go:299: Sleeping for 4s for list eventual consistency: 3/3
+    fstest.go:328: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:328
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstest.go:339
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:789
+        	Error:      	Not equal: 
+        	            	expected: []string{}
+        	            	actual  : []string{"leading CR", "leading HT", "leading LF", "leading VT", "trailing CR", "trailing HT", "trailing LF", "trailing VT"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,2 +1,10 @@
+        	            	-([]string) {
+        	            	+([]string) (len=8) {
+        	            	+ (string) (len=10) "leading CR",
+        	            	+ (string) (len=10) "leading HT",
+        	            	+ (string) (len=10) "leading LF",
+        	            	+ (string) (len=10) "leading VT",
+        	            	+ (string) (len=11) "trailing CR",
+        	            	+ (string) (len=11) "trailing HT",
+        	            	+ (string) (len=11) "trailing LF",
+        	            	+ (string) (len=11) "trailing VT"
+        	            	 }
+        	Test:       	TestIntegration/FsMkdir/FsEncoding/URL_encoding
+        	Messages:   	directories
+=== RUN   TestIntegration/FsMkdir/FsNewObjectNotFound
+=== RUN   TestIntegration/FsMkdir/FsPutError
+=== RUN   TestIntegration/FsMkdir/FsPutZeroLength
+=== RUN   TestIntegration/FsMkdir/FsOpenWriterAt
+    fstests.go:858: FS has no OpenWriterAt interface
+=== RUN   TestIntegration/FsMkdir/FsOpenChunkWriter
+    fstests.go:895: FS has no OpenChunkWriter interface
+=== RUN   TestIntegration/FsMkdir/FsChangeNotify
+    fstests.go:977: FS has no ChangeNotify interface
+=== RUN   TestIntegration/FsMkdir/FsPutFiles
+    fstests.go:151: 
+        	Error Trace:	/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:151
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:182
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:246
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:236
+        	            				/home/wunderwungiel/go/pkg/mod/github.com/rclone/rclone@v1.76.0/fstest/fstests/fstests.go:1063
+        	            				/usr/lib/go/src/runtime/asm_amd64.s:1264
+        	Error:      	Received unexpected error:
+        	            	failed to make directory: couldn't create folder "hello? sausage": chomikuj API error: HTTP 403, code 0: Request token is invalid
+        	Test:       	TestIntegration/FsMkdir/FsPutFiles
+        	Messages:   	Put
+=== RUN   TestIntegration/FsMkdir/FsPutChunked
+    fstests.go:2535: *chomikuj.Fs does not implement SetUploadChunkSizer
+=== RUN   TestIntegration/FsMkdir/FsPutRetry
+=== RUN   TestIntegration/FsMkdir/FsPutRetry/Simple
+=== RUN   TestIntegration/FsMkdir/FsPutRetry/Simple/Status500
+=== RUN   TestIntegration/FsMkdir/FsPutRetry/Simple/NetError
+=== RUN   TestIntegration/FsMkdir/FsPutRetry/Chunked
+    fstests.go:2780: *chomikuj.Fs does not implement SetUploadChunkSizer
+=== RUN   TestIntegration/FsMkdir/FsPutShortEOF
+=== RUN   TestIntegration/FsMkdir/FsPutShortEOF/Simple
+=== RUN   TestIntegration/FsMkdir/FsPutShortEOF/Chunked
+    fstests.go:2911: *chomikuj.Fs does not implement SetUploadChunkSizer
+=== RUN   TestIntegration/FsMkdir/FsCopyChunked
+    fstests.go:2953: FS has no Copier interface
+=== RUN   TestIntegration/FsMkdir/FsUploadUnknownSize
+=== RUN   TestIntegration/FsMkdir/FsUploadUnknownSize/FsPutUnknownSize
+=== RUN   TestIntegration/FsMkdir/FsUploadUnknownSize/FsUpdateUnknownSize
+=== RUN   TestIntegration/FsMkdir/FsRootCollapse
+=== RUN   TestIntegration/FsMkdir/FsDirSetModTime
+    fstests.go:3102: FS has no DirSetModTime interface
+=== RUN   TestIntegration/FsMkdir/FsMkdirMetadata
+    fstests.go:3145: FS has no MkdirMetadata interface
+=== RUN   TestIntegration/FsMkdir/FsDirectory
+    fstests.go:3202: FS has no Directory methods and doesn't Wrap
+2026/11/14 10:48:44 ERROR : error listing: directory not found
+=== RUN   TestIntegration/FsShutdown
+    fstests.go:3308: Shutdown method not supported
+--- FAIL: TestIntegration (110.38s)
+    --- SKIP: TestIntegration/FsCheckWrap (0.00s)
+    --- SKIP: TestIntegration/FsCommand (0.00s)
+    --- PASS: TestIntegration/FsRmdirNotFound (0.24s)
+    --- PASS: TestIntegration/FsString (0.00s)
+    --- PASS: TestIntegration/FsName (0.00s)
+    --- PASS: TestIntegration/FsRoot (0.00s)
+    --- PASS: TestIntegration/FsRootCannotChangeHost (4.04s)
+    --- PASS: TestIntegration/FsRmdirEmpty (0.49s)
+    --- FAIL: TestIntegration/FsMkdir (103.33s)
+        --- PASS: TestIntegration/FsMkdir/FsMkdirRmdirSubdir (4.06s)
+        --- PASS: TestIntegration/FsMkdir/FsListEmpty (0.22s)
+        --- PASS: TestIntegration/FsMkdir/FsListDirEmpty (0.35s)
+        --- SKIP: TestIntegration/FsMkdir/FsListRDirEmpty (0.00s)
+        --- PASS: TestIntegration/FsMkdir/FsListDirNotFound (0.26s)
+        --- SKIP: TestIntegration/FsMkdir/FsListRDirNotFound (0.00s)
+        --- FAIL: TestIntegration/FsMkdir/FsEncoding (70.30s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/control_chars (1.02s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/dot (1.10s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/dot_dot (1.02s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/punctuation (1.32s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_space (1.28s)
+            --- PASS: TestIntegration/FsMkdir/FsEncoding/leading_tilde (5.45s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_CR (0.72s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_LF (0.85s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_HT (0.69s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_VT (3.75s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/leading_dot (21.53s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_space (2.03s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_CR (0.69s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_LF (0.99s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_HT (0.82s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_VT (0.80s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/trailing_dot (1.01s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/invalid_UTF-8 (1.03s)
+            --- FAIL: TestIntegration/FsMkdir/FsEncoding/URL_encoding (23.94s)
+        --- PASS: TestIntegration/FsMkdir/FsNewObjectNotFound (0.57s)
+        --- PASS: TestIntegration/FsMkdir/FsPutError (0.71s)
+        --- PASS: TestIntegration/FsMkdir/FsPutZeroLength (2.60s)
+        --- SKIP: TestIntegration/FsMkdir/FsOpenWriterAt (0.00s)
+        --- SKIP: TestIntegration/FsMkdir/FsOpenChunkWriter (0.00s)
+        --- SKIP: TestIntegration/FsMkdir/FsChangeNotify (0.00s)
+        --- FAIL: TestIntegration/FsMkdir/FsPutFiles (2.69s)
+        --- SKIP: TestIntegration/FsMkdir/FsPutChunked (0.00s)
+        --- PASS: TestIntegration/FsMkdir/FsPutRetry (8.08s)
+            --- PASS: TestIntegration/FsMkdir/FsPutRetry/Simple (8.08s)
+                --- PASS: TestIntegration/FsMkdir/FsPutRetry/Simple/Status500 (3.85s)
+                --- PASS: TestIntegration/FsMkdir/FsPutRetry/Simple/NetError (4.23s)
+            --- SKIP: TestIntegration/FsMkdir/FsPutRetry/Chunked (0.00s)
+        --- PASS: TestIntegration/FsMkdir/FsPutShortEOF (3.00s)
+            --- PASS: TestIntegration/FsMkdir/FsPutShortEOF/Simple (3.00s)
+            --- SKIP: TestIntegration/FsMkdir/FsPutShortEOF/Chunked (0.00s)
+        --- SKIP: TestIntegration/FsMkdir/FsCopyChunked (0.00s)
+        --- PASS: TestIntegration/FsMkdir/FsUploadUnknownSize (6.35s)
+            --- PASS: TestIntegration/FsMkdir/FsUploadUnknownSize/FsPutUnknownSize (1.37s)
+            --- PASS: TestIntegration/FsMkdir/FsUploadUnknownSize/FsUpdateUnknownSize (4.97s)
+        --- PASS: TestIntegration/FsMkdir/FsRootCollapse (2.24s)
+        --- SKIP: TestIntegration/FsMkdir/FsDirSetModTime (0.00s)
+        --- SKIP: TestIntegration/FsMkdir/FsMkdirMetadata (0.00s)
+        --- SKIP: TestIntegration/FsMkdir/FsDirectory (0.00s)
+    --- SKIP: TestIntegration/FsShutdown (0.00s)
+FAIL
+FAIL	github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj	114.597s
+FAIL
