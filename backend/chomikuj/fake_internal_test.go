@@ -74,6 +74,8 @@ type fakeTree struct {
 	folderRenames []api.RenameFolderRequest
 	// failFolderRename makes folders/changeName answer 500.
 	failFolderRename bool
+	// failFileRename makes files/changeName answer 400.
+	failFileRename bool
 }
 
 // fakeUpload is an upload session: the bytes received so far.
@@ -206,6 +208,7 @@ func (ft *fakeTree) startUploadHost(t *testing.T) {
 		ft.nextID++
 		id := int64(ft.nextID)
 		folder := string(up.req.FolderID)
+		name = ft.freeName(folder, name, typ)
 		ft.files[folder] = append(ft.files[folder], api.File{FileID: id, FileName: name, FileType: typ, Size: up.req.Size})
 		ft.contents[id] = up.data
 		answerID := id
@@ -219,6 +222,25 @@ func (ft *fakeTree) startUploadHost(t *testing.T) {
 		writeJSON(w, api.UploadChunkResponse{IsSuccess: true, FileID: answerID})
 	}))
 	t.Cleanup(ft.uploadHost.Close)
+}
+
+// freeName returns the stem for a new file stem.typ in folder like the real
+// server: stem if no file of that display name (compared case-insensitively)
+// is there, else stem(1), stem(2), ... the lowest free number.
+func (ft *fakeTree) freeName(folder, stem, typ string) string {
+	taken := func(candidate string) bool {
+		for _, file := range ft.files[folder] {
+			if strings.EqualFold(fileDisplayName(&file), fileDisplayName(&api.File{FileName: candidate, FileType: typ})) {
+				return true
+			}
+		}
+		return false
+	}
+	candidate := stem
+	for n := 1; taken(candidate); n++ {
+		candidate = fmt.Sprintf("%s(%d)", stem, n)
+	}
+	return candidate
 }
 
 // uploadKey identifies an upload session.
@@ -460,6 +482,10 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			}
 			var req api.RenameFileRequest
 			_ = json.Unmarshal(body, &req)
+			if ft.failFileRename {
+				writeAPIError(w, 400, 0, "rename failed")
+				return
+			}
 			ft.fileRenames = append(ft.fileRenames, req)
 			for parent := range ft.files {
 				for i := range ft.files[parent] {

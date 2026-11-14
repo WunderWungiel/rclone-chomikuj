@@ -349,8 +349,9 @@ func (f *Fs) deleteItems(ctx context.Context, files, folders []int64) error {
 // to a temporary file first (see uploadSrc).
 //
 // A file that already has the name is replaced rather than duplicated: the
-// upload goes up beside it, and once it is complete the older files of that
-// name, found in the same listing as the new file, are deleted.
+// upload goes up beside it (the server names it e.g. "a(1).bin"), and once
+// it is complete the older files of that name, found in the same listing as
+// the new file, are deleted and the new file is renamed to the original name.
 func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
 	remote := src.Remote()
 	leaf, dirID, err := f.dirCache.FindPath(ctx, remote, true)
@@ -361,10 +362,28 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	if err != nil {
 		return nil, err
 	}
-	if err := f.deleteReplaced(ctx, remote, older); err != nil {
+	if err := f.finishReplace(ctx, remote, leaf, older, info); err != nil {
 		return nil, err
 	}
 	return f.newUploadedObject(remote, dirID, info), nil
+}
+
+// finishReplace completes an upload of info as leaf (the name of remote):
+// it deletes the older files of that name, then, if the server gave the new
+// file another name (it renames same-name uploads to e.g. "a(1).bin"), renames
+// it to leaf. The new file only ever replaces the old one once it is complete.
+func (f *Fs) finishReplace(ctx context.Context, remote, leaf string, older []int64, info *api.File) error {
+	if err := f.deleteReplaced(ctx, remote, older); err != nil {
+		return err
+	}
+	have := f.opt.Enc.ToStandardName(fileDisplayName(info))
+	if sameName(have, leaf) {
+		return nil
+	}
+	if err := f.renameFile(ctx, info.FileID, leaf); err != nil {
+		return fmt.Errorf("uploaded new version but couldn't rename it from %q to %q (the old file is already removed): %w", have, leaf, err)
+	}
+	return nil
 }
 
 // deleteReplaced deletes the files with the given IDs, which a new upload

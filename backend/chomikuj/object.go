@@ -187,17 +187,13 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 	return resp.Body, nil
 }
 
-// Update the object with new content: the new content is uploaded under
-// the same name, then the old file (and any other older file of that name)
-// is deleted if the upload made a new one.
-//
-// This assumes a same-name upload makes a second file beside the old one
-// (unknown #4, not yet checked against a real account). If the server
-// deduplicates instead (answering UploadCompleted for identical content)
-// the old file is found again with the same ID and kept. If it turns out
-// that the server refuses or renames same-name uploads, the alternative is
-// to delete the old file first and then upload, at the risk of losing it
-// when the upload fails.
+// Update the object with new content: the new content is uploaded beside
+// the old file (the server renames a same-name upload, e.g. to "a(1).bin"),
+// then the old file (and any other older file of that name) is deleted and
+// the new file is renamed to the original name. The old file is only deleted
+// once the new one is completely uploaded. If the server deduplicates
+// instead (answering UploadCompleted for identical content) the old file is
+// found again with the same ID and kept.
 func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
 	leaf, dirID, err := o.fs.dirCache.FindPath(ctx, o.remote, true)
 	if err != nil {
@@ -210,7 +206,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if info.FileID != o.id && !slices.Contains(older, o.id) {
 		older = append(older, o.id)
 	}
-	if err := o.fs.deleteReplaced(ctx, o.remote, older); err != nil {
+	if err := o.fs.finishReplace(ctx, o.remote, leaf, older, info); err != nil {
 		return err
 	}
 	*o = *o.fs.newUploadedObject(o.remote, dirID, info)

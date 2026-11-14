@@ -1569,6 +1569,59 @@ func TestPutExistingNameReplaces(t *testing.T) {
 	assert.Equal(t, int64(len(data)), o.Size())
 }
 
+func TestPutOverwriteKeepsName(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	ft.addFile("0", "a", "bin", 5)
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("a.bin", time.Now(), int64(len(data)), true, nil, nil)
+	o, err := f.Put(ctx, streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, "a.bin", o.Remote())
+	assert.Equal(t, int64(len(data)), o.Size())
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+	assert.Equal(t, []string{"a.bin"}, fakeNames(ft, "0"))
+}
+
+func TestUpdateKeepsName(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	ft.addFile("0", "a", "bin", 5)
+	o, err := f.NewObject(ctx, "a.bin")
+	require.NoError(t, err)
+	data := testData(1000)
+	require.NoError(t, o.Update(ctx, streamOnly(data), object.NewStaticObjectInfo("a.bin", time.Now(), int64(len(data)), true, nil, nil)))
+	assert.Equal(t, []string{"a.bin"}, fakeNames(ft, "0"))
+	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
+	assert.Equal(t, "a.bin", o.Remote())
+}
+
+func TestOverwriteRenameFailureNamesBoth(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	oldID := ft.addFile("0", "a", "bin", 5)
+	ft.failFileRename = true
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("a.bin", time.Now(), int64(len(data)), true, nil, nil)
+	_, err := f.Put(ctx, streamOnly(data), src)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a.bin")
+	assert.Contains(t, err.Error(), "a(1).bin")
+	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
+	assert.Equal(t, []string{"a(1).bin"}, fakeNames(ft, "0"))
+}
+
+// fakeNames returns the display names of the files in folder.
+func fakeNames(ft *fakeTree, folder string) []string {
+	ft.mu.Lock()
+	defer ft.mu.Unlock()
+	var names []string
+	for _, file := range ft.files[folder] {
+		names = append(names, fileDisplayName(&file))
+	}
+	return names
+}
+
 func TestPutSizeWithoutFetch(t *testing.T) {
 	ft, f := uploadFixture(t)
 	f.opt.ExactSize = true
