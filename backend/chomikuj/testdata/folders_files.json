@@ -1,0 +1,85 @@
+{
+  "IsNextPageAvailable": false,
+  "Folders": [
+    {
+      "Id": 7,
+      "ParentId": 6,
+      "AccountId": 12345678,
+      "Name": "sub",
+      "IsHidden": false,
+      "HasPassword": false,
+      "IsAdult": false,
+      "IsPublicUploadEnabled": false
+    }
+  ],
+  "Owner": {
+    "Id": 12345678,
+    "Name": "testuser",
+    "IsFriend": false
+  },
+  "Files": [
+    {
+      "FileId": 10857117395,
+      "FileName": "dot",
+      "FileType": "",
+      "Size": 0,
+      "MediaType": "Undefined",
+      "IsHidden": true,
+      "IsFileFreeForUser": true,
+      "Path": "rclone-probe-1794646720",
+      "IsCopied": false,
+      "IsCopyable": false
+    },
+    {
+      "FileId": 10857117387,
+      "FileName": "empty",
+      "FileType": "bin",
+      "Size": 0,
+      "MediaType": "Undefined",
+      "IsHidden": true,
+      "IsFileFreeForUser": true,
+      "Path": "rclone-probe-1794646720",
+      "IsCopied": false,
+      "IsCopyable": false
+    },
+    {
+      "FileId": 10857117389,
+      "FileName": "one",
+      "FileType": "bin",
+      "Size": 1024,
+      "MediaType": "Undefined",
+      "IsHidden": true,
+      "IsFileFreeForUser": true,
+      "Path": "rclone-probe-1794646720",
+      "IsCopied": false,
+      "IsCopyable": false
+    },
+    {
+      "FileId": 10857117391,
+      "FileName": "one(1)",
+      "FileType": "bin",
+      "Size": 1024,
+      "MediaType": "Undefined",
+      "IsHidden": true,
+      "IsFileFreeForUser": true,
+      "Path": "rclone-probe-1794646720",
+      "IsCopied": false,
+      "IsCopyable": false
+    },
+    {
+      "FileId": 10857117392,
+      "FileName": "one(2)",
+      "FileType": "bin",
+      "Size": 0,
+      "MediaType": "Undefined",
+      "IsHidden": true,
+      "IsFileFreeForUser": true,
+      "Path": "rclone-probe-1794646720",
+      "IsCopied": false,
+      "IsCopyable": false
+    }
+  ],
+  "ParentId": 0,
+  "ParentName": "",
+  "Code": 0
+}

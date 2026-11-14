@@ -1,1 +1,16 @@
-{"FileUrl":"http://example.invalid/download/SYNTHETIC","Code":0,"Message":""}
+{
+  "FileUrl": "https://s0000.chomikuj.example/File.aspx?e=SANITIZED&pv=2",
+  "AccountBalance": {
+    "QuotaPeriodical": 51200,
+    "QuotaLeft": 51200,
+    "QuotaAdditional": 0,
+    "HasUnlimitedTransfer": false,
+    "BalanceInfo": "Dostępny transfer: 50 MB",
+    "PointsAvailable": true,
+    "Points": 1000,
+    "PointsInfo": "Punkty: 1000",
+    "DownloadsQouta": 0,
+    "DownloadsAvailable": true
+  },
+  "Code": 0
+}

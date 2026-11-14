@@ -1,1 +1,42 @@
-{"Folders":[{"Id":1001,"Name":"Documents"},{"Id":1002,"Name":"Music"}],"Files":[{"FileId":2001,"FileName":"hello","FileType":"txt","Size":1048576},{"FileId":2002,"FileName":"photo.jpg","FileType":"jpg","Size":2048}],"IsNextPageAvailable":true,"Owner":"testuser","ParentId":0,"ParentName":"testuser"}
+{
+  "IsNextPageAvailable": false,
+  "Folders": [
+    {
+      "Id": 1,
+      "ParentId": 0,
+      "AccountId": 12345678,
+      "Name": "Dokumenty",
+      "IsHidden": false,
+      "HasPassword": false,
+      "IsAdult": false,
+      "IsPublicUploadEnabled": false
+    },
+    {
+      "Id": 2,
+      "ParentId": 0,
+      "AccountId": 12345678,
+      "Name": "Galeria",
+      "IsHidden": false,
+      "HasPassword": false,
+      "IsAdult": false,
+      "IsPublicUploadEnabled": false
+    },
+    {
+      "Id": 3,
+      "ParentId": 0,
+      "AccountId": 12345678,
+      "Name": "Prywatne",
+      "IsHidden": false,
+      "HasPassword": true,
+      "IsAdult": false,
+      "IsPublicUploadEnabled": false
+    }
+  ],
+  "Owner": {
+    "Id": 12345678,
+    "Name": "testuser",
+    "IsFriend": false
+  },
+  "Files": [],
+  "Code": 0
+}

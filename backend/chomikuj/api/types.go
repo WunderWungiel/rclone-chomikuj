@@ -121,13 +121,16 @@ type Folder struct {
 }
 
 // File is a file entry of a listing. The display name is FileName + "." +
-// FileType unless FileName already has that suffix.
+// FileType unless FileName already has that suffix. The listing has no
+// dates and no hash (checked against the real API).
 type File struct {
 	FileID   int64  `json:"FileId"`
 	FileName string `json:"FileName"`
 	FileType string `json:"FileType"`
-	Size     int64  `json:"Size"` // SYNTHETIC: verify with probe
-	// Dates and hash fields are deliberately omitted until the probe shows them.
+	// Size is in KiB, rounded down (1 MiB lists as 1024, 1000 bytes as
+	// 0), not in bytes. The exact size is only in the Content-Range of
+	// a ranged download.
+	Size int64 `json:"Size"`
 }
 
 // UnmarshalJSON tolerates FileId and Size being sent as strings.
@@ -152,7 +155,7 @@ type FolderListing struct {
 	IsNextPageAvailable bool            `json:"IsNextPageAvailable"`
 	Owner               json.RawMessage `json:"Owner"` // type unknown; kept raw
 	ParentID            ID              `json:"ParentId"`
-	ParentName          string          `json:"ParentName"` // SYNTHETIC: verify with probe
+	ParentName          string          `json:"ParentName"` // "" for the root
 }
 
 // CreateFolderRequest is the body of POST /api/v3/folders/create.
@@ -191,10 +194,19 @@ type PartialUploadResponse struct {
 	UploadCompleted bool   `json:"UploadCompleted"`
 }
 
-// TransferInfo is the response of GET /api/v3/account/transfer. Its fields
-// are unknown until the probe is run, so it is kept raw; replace it with a
-// struct once the fields are known.
-type TransferInfo = json.RawMessage
+// TransferInfo is the response of GET /api/v3/account/transfer.
+type TransferInfo struct {
+	Transfer             int64  `json:"Transfer"` // transfer left, in KiB
+	HasUnlimitedTransfer bool   `json:"HasUnlimitedTransfer"`
+	BalanceInfo          string `json:"BalanceInfo"` // human-readable, in Polish
+}
+
+// UploadChunkResponse is the answer to the final upload chunk (HTTP 200);
+// earlier chunks get HTTP 206 with an empty body.
+type UploadChunkResponse struct {
+	IsSuccess bool  `json:"IsSuccess"`
+	FileID    int64 `json:"FileId"`
+}
 
 // DeleteRequest is the body of POST /api/v3/files/delete. Both arrays are
 // always sent, empty rather than null.

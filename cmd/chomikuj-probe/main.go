@@ -99,7 +99,7 @@ func (p *probe) note(format string, args ...any) {
 func (p *probe) save(step string, req any, status int, h http.Header, body []byte, extra string) error {
 	p.n++
 	r := record{Step: step, Request: req, Status: status, Extra: extra, Headers: map[string]string{}}
-	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cf-Mitigated", "Retry-After", "Location"} {
+	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cf-Mitigated", "Retry-After", "Location", "Last-Modified", "Etag", "Content-Disposition", "Content-Md5"} {
 		if v := h.Get(k); v != "" {
 			r.Headers[k] = v
 		}
@@ -205,15 +205,22 @@ func (p *probe) mkdir(step string, parent api.ID, name string) (api.ID, error) {
 
 // upload does partialUpload and the chunk loop, recording everything. The
 // chunks are sent by the backend's own code (ProbeClient.UploadChunk).
-func (p *probe) upload(step string, folder api.ID, name string, data []byte) (api.PartialUploadResponse, error) {
+// uploadResult is what upload learned: the partialUpload answer and the
+// FileId from the final chunk's answer (0 if none).
+type uploadResult struct {
+	api.PartialUploadResponse
+	FileID int64
+}
+
+func (p *probe) upload(step string, folder api.ID, name string, data []byte) (uploadResult, error) {
 	req := api.PartialUploadRequest{Name: name, Size: int64(len(data)), FolderID: folder,
 		Hash: strconv.FormatUint(uint64(crc32.ChecksumIEEE(data)), 16)}
 	_, body, err := p.call(step+"-partial", "POST", "/files/upload/partialUpload", nil, req)
 	if err != nil {
-		return api.PartialUploadResponse{}, err
+		return uploadResult{}, err
 	}
-	var resp api.PartialUploadResponse
-	if err := json.Unmarshal(body, &resp); err != nil || (resp.URL == "" && !resp.UploadCompleted) {
+	var resp uploadResult
+	if err := json.Unmarshal(body, &resp.PartialUploadResponse); err != nil || (resp.URL == "" && !resp.UploadCompleted) {
 		p.note("%s: partialUpload gave no Url and not completed (see raw)", step)
 		return resp, nil
 	}
@@ -242,6 +249,11 @@ func (p *probe) upload(step string, folder api.ID, name string, data []byte) (ap
 		}
 		if status == 200 {
 			p.note("%s: final chunk HTTP 200 body (%d bytes): %s", step, len(rb), strconv.Quote(string(rb)))
+			var fin struct {
+				FileID int64 `json:"FileId"`
+			}
+			_ = json.Unmarshal(rb, &fin)
+			resp.FileID = fin.FileID
 			break
 		}
 		if end >= int64(len(data)) {
@@ -328,7 +340,8 @@ func (p *probe) steps(root api.ID) error {
 	if _, err := p.upload("upload-empty", root, "empty.bin", nil); err != nil {
 		return err
 	}
-	if _, err := p.upload("upload-1mib", root, "one.bin", oneMiB); err != nil {
+	r1, err := p.upload("upload-1mib", root, "one.bin", oneMiB)
+	if err != nil {
 		return err
 	}
 	r2, err := p.upload("upload-1mib-dup", root, "one.bin", oneMiB)
@@ -382,17 +395,20 @@ func (p *probe) steps(root api.ID) error {
 	} else {
 		p.note("Unknown 5: zero-byte upload produced NO listed file")
 	}
+	// Find the 1 MiB file by the FileId its final chunk answered: the
+	// listing's Size is not in bytes (1 MiB lists as 1024).
 	var one *api.File
 	for i, f := range l.Files {
-		if strings.HasPrefix(f.FileName, "one") && f.Size == int64(len(oneMiB)) {
+		if r1.FileID != 0 && f.FileID == r1.FileID {
 			one = &l.Files[i]
 			break
 		}
 	}
 	if one == nil {
-		p.note("cannot continue file steps: the 1 MiB one.bin is not listed")
+		p.note("cannot continue file steps: the 1 MiB one.bin (FileId %d) is not listed", r1.FileID)
 		return nil
 	}
+	p.note("Size unit: %d-byte file lists with Size %d (1024 means KiB)", len(oneMiB), one.Size)
 
 	// 4. download (Unknowns 6) with before/after transfer info
 	if _, _, err := p.call("transfer-before-download", "GET", "/account/transfer", nil, nil); err != nil {
@@ -405,6 +421,15 @@ func (p *probe) steps(root api.ID) error {
 	var dl api.DownloadResponse
 	_ = json.Unmarshal(dbody, &dl)
 	if dl.FileURL != "" {
+		// Does a HEAD of the download URL give the exact byte size?
+		hst, hh, _, err := p.c.RawURL(p.ctx, "HEAD", dl.FileURL, nil, "", nil)
+		if err != nil {
+			return fmt.Errorf("download-head: %w", err)
+		}
+		if err := p.save("download-head", map[string]any{"method": "HEAD"}, hst, hh, nil, ""); err != nil {
+			return err
+		}
+		p.note("HEAD of download URL -> HTTP %d, Content-Length %q (want %d)", hst, hh.Get("Content-Length"), len(oneMiB))
 		st, h, rb, err := p.c.RawURL(p.ctx, "GET", dl.FileURL, map[string]string{"Range": "bytes=10-19"}, "", nil)
 		if err != nil {
 			return fmt.Errorf("download-range: %w", err)

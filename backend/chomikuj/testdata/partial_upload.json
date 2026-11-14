@@ -1,1 +1,6 @@
-{"Url":"http://example.invalid/upload/SYNTHETIC","Chunk":0,"UploadCompleted":false}
+{
+  "Code": 0,
+  "Url": "http://s0000.chomikuj.example:7078/api/v2/Upload?token=SANITIZED",
+  "Chunk": 0,
+  "UploadCompleted": false
+}

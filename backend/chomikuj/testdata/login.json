@@ -1,1 +1,18 @@
-{"ApiKey":"SYNTHETIC-API-KEY","AccountId":12345678,"AccountName":"testuser"}
+{
+  "ApiKey": "SANITIZED-API-KEY",
+  "AccountName": "testuser",
+  "AccountId": 87654321,
+  "AccountBalance": {
+    "QuotaPeriodical": 51200,
+    "QuotaLeft": 51200,
+    "QuotaAdditional": 0,
+    "HasUnlimitedTransfer": false,
+    "BalanceInfo": "Dostępny transfer: 50 MB",
+    "PointsAvailable": true,
+    "Points": 1000,
+    "PointsInfo": "Punkty: 1000",
+    "DownloadsQouta": 0,
+    "DownloadsAvailable": true
+  },
+  "Code": 0
+}

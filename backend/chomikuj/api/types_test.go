@@ -18,6 +18,15 @@ func readFixture(t *testing.T, name string, v any) {
 	}
 }
 
+func mustFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestIDDecode(t *testing.T) {
 	for _, in := range []string{`123`, `"123"`} {
 		var id ID
@@ -60,11 +69,35 @@ func TestDecodeFixtures(t *testing.T) {
 	if len(l.Folders) == 0 || l.Folders[0].ID == "" || l.Folders[0].Name == "" {
 		t.Errorf("folders: %+v", l.Folders)
 	}
-	if len(l.Files) == 0 || l.Files[0].FileID == 0 || l.Files[0].FileName == "" || l.Files[0].FileType == "" || l.Files[0].Size == 0 {
-		t.Errorf("files: %+v", l.Files)
+	if len(l.Files) != 0 || l.IsNextPageAvailable {
+		t.Errorf("root: %+v", l)
 	}
-	if !l.IsNextPageAvailable {
-		t.Error("IsNextPageAvailable")
+	// real listing of the probe folder: one sub-folder and five files
+	var lf FolderListing
+	readFixture(t, "folders_files.json", &lf)
+	if len(lf.Folders) != 1 || lf.Folders[0].ID != "7" || lf.Folders[0].Name != "sub" {
+		t.Errorf("folders_files folders: %+v", lf.Folders)
+	}
+	byName := map[string]File{}
+	for _, f := range lf.Files {
+		byName[f.FileName+"."+f.FileType] = f
+	}
+	// Size is in KiB, rounded down: 1 MiB lists as 1024, 1000 bytes as 0
+	if f := byName["one.bin"]; f.FileID != 10857117389 || f.Size != 1024 {
+		t.Errorf("one.bin: %+v", f)
+	}
+	if f := byName["one(2).bin"]; f.Size != 0 {
+		t.Errorf("one(2).bin (1000 bytes): %+v", f)
+	}
+	// "dot." was stored without its trailing period and with no FileType
+	if f := byName["dot."]; f.FileName != "dot" || f.FileType != "" {
+		t.Errorf("dot: %+v", f)
+	}
+	// changeName sets FileName literally and keeps FileType
+	var lr2 FolderListing
+	readFixture(t, "folders_after_rename.json", &lr2)
+	if len(lr2.Files) != 1 || lr2.Files[0].FileName != "renamed.dat" || lr2.Files[0].FileType != "bin" || lr2.ParentName == "" {
+		t.Errorf("after rename: %+v", lr2)
 	}
 	var l2 FolderListing
 	readFixture(t, "folders_page2.json", &l2)
@@ -105,5 +138,18 @@ func TestDecodeFixtures(t *testing.T) {
 	readFixture(t, "login.json", &lr)
 	if lr.APIKey == "" || lr.AccountID.String() == "" || lr.AccountName == "" {
 		t.Errorf("login: %+v", lr)
+	}
+	var fin UploadChunkResponse
+	readFixture(t, "upload_chunk_final.json", &fin)
+	if !fin.IsSuccess || fin.FileID == 0 {
+		t.Errorf("final chunk: %+v", fin)
+	}
+	var ti TransferInfo
+	readFixture(t, "account_transfer.json", &ti)
+	if ti.Transfer != 51200 || ti.HasUnlimitedTransfer || ti.BalanceInfo == "" {
+		t.Errorf("transfer: %+v", ti)
+	}
+	if e := ParseError(401, mustFixture(t, "error_401.json")); e.Code != 0 || e.Message != "Unauthorized" {
+		t.Errorf("401: %+v", e)
 	}
 }

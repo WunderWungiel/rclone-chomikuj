@@ -1,1 +1,11 @@
-{"Folders":[],"Files":[{"FileId":2003,"FileName":"notes","FileType":"md","Size":10}],"IsNextPageAvailable":false,"Owner":"testuser","ParentId":0,"ParentName":"testuser"}
+{
+  "IsNextPageAvailable": false,
+  "Folders": [],
+  "Owner": {"Id": 12345678, "Name": "testuser", "IsFriend": false},
+  "Files": [
+    {"FileId": 2003, "FileName": "notes", "FileType": "md", "Size": 10, "MediaType": "Undefined", "IsHidden": true, "IsFileFreeForUser": true, "Path": "probe", "IsCopied": false, "IsCopyable": false}
+  ],
+  "ParentId": 0,
+  "ParentName": "",
+  "Code": 0
+}
