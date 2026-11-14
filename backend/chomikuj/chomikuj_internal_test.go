@@ -549,10 +549,11 @@ func TestListExactSize(t *testing.T) {
 
 func TestSizeFromURL(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		serve   func(w http.ResponseWriter)
-		want    int64
-		wantErr string
+		name        string
+		serve       func(w http.ResponseWriter)
+		want        int64
+		wantUnknown bool   // the answer gives no size: errSizeUnknown
+		wantErr     string // any other error
 	}{{
 		name: "partial",
 		serve: func(w http.ResponseWriter) {
@@ -561,6 +562,14 @@ func TestSizeFromURL(t *testing.T) {
 			_, _ = w.Write([]byte("x"))
 		},
 		want: 1048576,
+	}, {
+		name: "partial, other range",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0-1/5")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("xy"))
+		},
+		want: 5,
 	}, {
 		name: "empty file, 416",
 		serve: func(w http.ResponseWriter) {
@@ -580,14 +589,22 @@ func TestSizeFromURL(t *testing.T) {
 		serve: func(w http.ResponseWriter) {
 			_, _ = w.Write([]byte("hello"))
 		},
-		wantErr: "unexpected answer",
+		wantUnknown: true,
+	}, {
+		name: "range ignored, unknown length",
+		serve: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			_, _ = w.Write([]byte("hello"))
+		},
+		wantUnknown: true,
 	}, {
 		name: "416 not empty",
 		serve: func(w http.ResponseWriter) {
 			w.Header().Set("Content-Range", "bytes */5")
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		},
-		wantErr: "unexpected answer",
+		wantUnknown: true,
 	}, {
 		name: "bad Content-Range",
 		serve: func(w http.ResponseWriter) {
@@ -595,7 +612,20 @@ func TestSizeFromURL(t *testing.T) {
 			w.WriteHeader(http.StatusPartialContent)
 			_, _ = w.Write([]byte("x"))
 		},
-		wantErr: "Content-Range",
+		wantUnknown: true,
+	}, {
+		name: "no Content-Range",
+		serve: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("x"))
+		},
+		wantUnknown: true,
+	}, {
+		name: "unexpected status",
+		serve: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+		wantUnknown: true,
 	}, {
 		name: "not found",
 		serve: func(w http.ResponseWriter) {
@@ -613,15 +643,56 @@ func TestSizeFromURL(t *testing.T) {
 			f := newTestFs(t, host.URL)
 			size, err := f.sizeFromURL(context.Background(), host.URL+"/dl/1")
 			assert.Equal(t, []string{"bytes=0-0"}, ranges)
-			if tc.wantErr != "" {
+			switch {
+			case tc.wantUnknown:
 				require.Error(t, err)
+				assert.ErrorIs(t, err, errSizeUnknown)
+			case tc.wantErr != "":
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, errSizeUnknown)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				return
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, size)
 			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, size)
 		})
 	}
+}
+
+// sizeUnknownFixture has a file "odd.bin" whose file host ignores the
+// Range (so its answer gives no size) beside a 1000-byte "ok.bin".
+func sizeUnknownFixture(t *testing.T) (*fakeTree, *Fs) {
+	ft := newFakeTree()
+	odd := ft.addFile("0", "odd", "bin", 10)
+	ft.addFile("0", "ok", "bin", 1000)
+	ft.ignoreRange[odd] = true
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	return ft, f.(*Fs)
+}
+
+func TestNewObjectSizeUnknown(t *testing.T) {
+	_, f := sizeUnknownFixture(t)
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "odd.bin")
+	require.NoError(t, err, "a file whose size answer is odd is still found")
+	assert.Equal(t, int64(-1), o.Size())
+	o, err = f.NewObject(ctx, "ok.bin")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1000), o.Size())
+}
+
+func TestListExactSizeUnknown(t *testing.T) {
+	_, f := sizeUnknownFixture(t)
+	f.opt.ExactSize = true
+	entries, err := f.List(context.Background(), "")
+	require.NoError(t, err, "an odd size answer must not fail the listing")
+	got := map[string]int64{}
+	for _, e := range entries {
+		got[e.Remote()] = e.Size()
+	}
+	assert.Equal(t, map[string]int64{"odd.bin": -1, "ok.bin": 1000}, got)
 }
 
 // unavailableFixture has an unavailable file "gone.bin" (files/download

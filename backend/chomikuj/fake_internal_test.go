@@ -47,6 +47,9 @@ type fakeTree struct {
 	fileHost       *httptest.Server
 	fileHostRanges []string
 	fileHostAuth   []string
+	// ignoreRange makes the file host ignore the Range for a file ID: it
+	// answers 200 with the whole body and no Content-Length.
+	ignoreRange map[int64]bool
 
 	// uploadHost receives upload chunks at the Url given by partialUpload.
 	uploadHost *httptest.Server
@@ -104,6 +107,7 @@ func newFakeTree() *fakeTree {
 
 		contents:     map[int64][]byte{},
 		downloadCode: map[int64]int{},
+		ignoreRange:  map[int64]bool{},
 		uploads:      map[string]*fakeUpload{},
 		chunkStatus:  map[int]int{},
 	}
@@ -129,9 +133,17 @@ func (ft *fakeTree) startFileHost(t *testing.T) {
 		ft.fileHostAuth = append(ft.fileHostAuth, r.Header.Get("Api-Key")+r.Header.Get("Token"))
 		id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/dl/"), 10, 64)
 		data, ok := ft.contents[id]
+		ignore := ft.ignoreRange[id]
 		ft.mu.Unlock()
 		if err != nil || !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if ignore {
+			// Flushing first makes the answer chunked, without a length.
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			_, _ = w.Write(data)
 			return
 		}
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))

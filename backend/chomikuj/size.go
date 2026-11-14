@@ -19,6 +19,10 @@ import (
 // is unavailable.
 var errFileUnavailable = errors.New("file unavailable")
 
+// errSizeUnknown is wrapped by the error of sizeFromURL when the file
+// host's answer gives no size.
+var errSizeUnknown = errors.New("size unknown")
+
 // downloadURL asks files/download for a URL to fetch the file id from.
 // Codes 604 and 605 without a URL mean the file is unavailable: the error
 // then wraps errFileUnavailable.
@@ -54,10 +58,11 @@ func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
 }
 
 // fetchSize sets the size of o to the exact size of its file. If the file
-// is unavailable this is logged and the size is left as it is.
+// is unavailable, or the answer gives no size, this is logged and the size
+// is left as it is.
 func (o *Object) fetchSize(ctx context.Context) error {
 	size, err := o.fs.exactSize(ctx, o.id)
-	if errors.Is(err, errFileUnavailable) {
+	if errors.Is(err, errFileUnavailable) || errors.Is(err, errSizeUnknown) {
 		fs.Logf(o, "couldn't get exact size: %v", err)
 		return nil
 	}
@@ -71,8 +76,9 @@ func (o *Object) fetchSize(ctx context.Context) error {
 // sizeFromURL GETs the first byte of the file at url and reads the total
 // size from the Content-Range of the answer ("bytes 0-0/<total>"). An
 // empty file has no first byte: a 416 with "Content-Range: bytes */0", or
-// a 200 with "Content-Length: 0", means size 0. Any other answer is an
-// error. HEAD can't be used: the file host answers it 404.
+// a 200 with "Content-Length: 0", means size 0. Any other answer from the
+// file host that gives no size is an error wrapping errSizeUnknown. HEAD
+// can't be used: the file host answers it 404.
 func (f *Fs) sizeFromURL(ctx context.Context, url string) (int64, error) {
 	var resp *http.Response
 	err := f.pacer.Call(func() (bool, error) {
@@ -101,13 +107,9 @@ func (f *Fs) sizeFromURL(ctx context.Context, url string) (int64, error) {
 	}
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
-		cr := resp.Header.Get("Content-Range")
-		total, ok := strings.CutPrefix(cr, "bytes 0-0/")
-		size, err := strconv.ParseInt(total, 10, 64)
-		if !ok || err != nil || size < 1 {
-			return 0, fmt.Errorf("bad Content-Range %q", cr)
+		if size, ok := rangeTotal(resp.Header.Get("Content-Range")); ok {
+			return size, nil
 		}
-		return size, nil
 	case http.StatusOK:
 		if resp.ContentLength == 0 {
 			return 0, nil
@@ -116,9 +118,26 @@ func (f *Fs) sizeFromURL(ctx context.Context, url string) (int64, error) {
 	return 0, unexpectedRangeAnswer(resp)
 }
 
+// rangeTotal returns the total size N of a Content-Range "bytes A-B/N".
+func rangeTotal(cr string) (int64, bool) {
+	rng, ok := strings.CutPrefix(cr, "bytes ")
+	if !ok {
+		return 0, false
+	}
+	i := strings.LastIndexByte(rng, '/')
+	if i < 0 {
+		return 0, false
+	}
+	size, err := strconv.ParseInt(rng[i+1:], 10, 64)
+	if err != nil || size < 1 {
+		return 0, false
+	}
+	return size, true
+}
+
 // unexpectedRangeAnswer describes an answer to the ranged GET of
-// sizeFromURL that gives no size.
+// sizeFromURL that gives no size. The error wraps errSizeUnknown.
 func unexpectedRangeAnswer(resp *http.Response) error {
-	return fmt.Errorf("unexpected answer to a ranged GET: HTTP %d, Content-Length %d, Content-Range %q",
-		resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Range"))
+	return fmt.Errorf("%w: unexpected answer to a ranged GET: HTTP %d, Content-Length %d, Content-Range %q",
+		errSizeUnknown, resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Range"))
 }

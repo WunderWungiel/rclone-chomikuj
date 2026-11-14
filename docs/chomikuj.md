@@ -93,8 +93,9 @@ which then compare sizes. The integration tests run with it on.
 
 Looking up a single file by path always fetches the exact size, and so
 does an object returned from an upload. A file that the service reports as
-unavailable for download (codes 604/605) gets size -1, with a log line,
-instead of failing the listing.
+unavailable for download (codes 604/605), or whose ranged GET answers in a
+form that gives no size, gets size -1, with a log line, instead of failing
+the listing.
 
 ### Restricted filename characters
 
