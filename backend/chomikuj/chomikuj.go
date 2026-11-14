@@ -94,6 +94,19 @@ func init() {
 				// last dot, so a trailing dot likely doesn't survive.
 				encoder.EncodeRightPeriod,
 		}, {
+			Name: "exact_size",
+			Help: `Fetch the exact size of each listed file.
+
+Listings only give file sizes rounded down to KiB, so by default listed
+files have an unknown size (-1), and sync can't tell that a file which
+kept its name has changed. With this set each listed file costs two
+extra small requests (a download URL and a 1-byte ranged GET) to find
+its exact size.
+
+Looking up a single file always fetches its exact size.`,
+			Default:  false,
+			Advanced: true,
+		}, {
 			Name:     "root_folder_id",
 			Help:     "ID of the folder to use as root.\n\nDefaults to \"0\", the account root.",
 			Default:  "0",
@@ -110,6 +123,7 @@ type Options struct {
 	ChunkSize    fs.SizeSuffix        `config:"chunk_size"`
 	Enc          encoder.MultiEncoder `config:"encoding"`
 	RootFolderID string               `config:"root_folder_id"`
+	ExactSize    bool                 `config:"exact_size"`
 }
 
 // Fs represents a remote Chomikuj account
@@ -173,7 +187,7 @@ func newFs(ctx context.Context, name, root string, opt *Options, baseURL string)
 		f.dirCache, f.root = oldDirCache, root
 		return f, nil
 	}
-	if _, err := f.newObjectWithInfo(ctx, remote, nil); err != nil {
+	if _, _, err := f.findFile(ctx, remote); err != nil {
 		f.dirCache, f.root = oldDirCache, root
 		if err == fs.ErrorObjectNotFound || err == fs.ErrorIsDir {
 			return f, nil
@@ -350,7 +364,7 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	if err := f.deleteReplaced(ctx, remote, older); err != nil {
 		return nil, err
 	}
-	return f.newObjectWithInfo(ctx, remote, info)
+	return f.newUploadedObject(remote, dirID, info), nil
 }
 
 // deleteReplaced deletes the files with the given IDs, which a new upload
@@ -372,10 +386,19 @@ func (f *Fs) PutStream(ctx context.Context, in io.Reader, src fs.ObjectInfo, opt
 	return f.Put(ctx, in, src, options...)
 }
 
-// NewObject finds the Object at remote. If it can't be found it returns the
-// error fs.ErrorObjectNotFound, or fs.ErrorIsDir if remote is a directory.
+// NewObject finds the Object at remote, with its exact size whatever
+// exact_size says. If it can't be found it returns the error
+// fs.ErrorObjectNotFound, or fs.ErrorIsDir if remote is a directory.
 func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
-	return f.newObjectWithInfo(ctx, remote, nil)
+	info, parentID, err := f.findFile(ctx, remote)
+	if err != nil {
+		return nil, err
+	}
+	size, err := f.exactSize(ctx, info.FileID)
+	if err != nil {
+		return nil, err
+	}
+	return f.newObject(remote, parentID, info, size), nil
 }
 
 // List the objects and directories in dir into entries. It returns
@@ -385,6 +408,7 @@ func (f *Fs) List(ctx context.Context, dir string) (entries fs.DirEntries, err e
 	if err != nil {
 		return nil, err
 	}
+	var files []*api.File
 	err = f.listAll(ctx, dirID, func(item listItem) bool {
 		if item.Folder != nil {
 			remote := path.Join(dir, f.opt.Enc.ToStandardName(item.Folder.Name))
@@ -393,12 +417,20 @@ func (f *Fs) List(ctx context.Context, dir string) (entries fs.DirEntries, err e
 			entries = append(entries, fs.NewDir(remote, time.Time{}).SetID(id))
 			return false
 		}
-		remote := path.Join(dir, f.opt.Enc.ToStandardName(fileDisplayName(item.File)))
-		entries = append(entries, f.newObjectFromListing(remote, dirID, item.File))
+		files = append(files, item.File)
 		return false
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Any size fetches (see newListedObject) come after the listing.
+	for _, info := range files {
+		remote := path.Join(dir, f.opt.Enc.ToStandardName(fileDisplayName(info)))
+		o, err := f.newListedObject(ctx, remote, dirID, info)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, o)
 	}
 	return entries, nil
 }

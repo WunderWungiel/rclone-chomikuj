@@ -2,6 +2,7 @@
 package chomikuj_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rclone/rclone/fstest"
@@ -22,8 +23,13 @@ func TestIntegration(t *testing.T) {
 	if *fstest.RemoteName == "" {
 		t.Skip("Skipping integration tests: no -remote given (see docs/chomikuj.md)")
 	}
+	// The suite needs exact sizes from listings.
+	remote, _, _ := strings.Cut(*fstest.RemoteName, ":")
 	fstests.Run(t, &fstests.Opt{
 		RemoteName: "TestChomikuj:",
 		NilObject:  (*chomikuj.Object)(nil),
+		ExtraConfig: []fstests.ExtraConfigItem{
+			{Name: remote, Key: "exact_size", Value: "true"},
+		},
 	})
 }

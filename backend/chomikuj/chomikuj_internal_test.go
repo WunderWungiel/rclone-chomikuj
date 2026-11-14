@@ -449,10 +449,19 @@ func TestNewObject(t *testing.T) {
 	ft.addFolder("0", "sub")
 	ft.addFile("0", "hello", "txt", 1048576)
 	id := ft.addFile(dir, "photo.jpg", "jpg", 2048)
+	ft.addFile("0", "small", "bin", 1000) // lists as 0 KiB
+	ft.addFile("0", "empty", "bin", 0)
 	srv := newFakeServer(t, ft.handle(t))
 	f, err := testNewFs(t, srv, "")
 	require.NoError(t, err)
 	ctx := context.Background()
+
+	// The exact size is fetched, whatever exact_size says.
+	for name, size := range map[string]int64{"small.bin": 1000, "empty.bin": 0} {
+		o, err := f.NewObject(ctx, name)
+		require.NoError(t, err)
+		assert.Equal(t, size, o.Size(), name)
+	}
 
 	o, err := f.NewObject(ctx, "hello.txt")
 	require.NoError(t, err)
@@ -509,10 +518,158 @@ func TestList(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "dir/inner.md", entries[0].Remote())
-	assert.Equal(t, int64(7), entries[0].Size())
+	assert.Equal(t, int64(-1), entries[0].Size(), "listed sizes are unknown without exact_size")
+	assert.Equal(t, 0, ft.downloadCalls, "no size fetch without exact_size")
 
 	_, err = f.List(ctx, "missing")
 	assert.Equal(t, fs.ErrorDirNotFound, err)
+}
+
+func TestListExactSize(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFolder("0", "dir")
+	ft.addFile("0", "big", "bin", 1048576)
+	ft.addFile("0", "small", "bin", 1000) // lists as 0 KiB
+	ft.addFile("0", "empty", "bin", 0)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	f.(*Fs).opt.ExactSize = true
+
+	entries, err := f.List(context.Background(), "")
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, e := range entries {
+		got[e.Remote()] = e.Size()
+	}
+	assert.Equal(t, map[string]int64{"dir": -1, "big.bin": 1048576, "small.bin": 1000, "empty.bin": 0}, got)
+	assert.Equal(t, 3, ft.downloadCalls, "one size fetch per file")
+	assert.Equal(t, []string{"bytes=0-0", "bytes=0-0", "bytes=0-0"}, ft.fileHostRanges)
+}
+
+func TestSizeFromURL(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		serve   func(w http.ResponseWriter)
+		want    int64
+		wantErr string
+	}{{
+		name: "partial",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0-0/1048576")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("x"))
+		},
+		want: 1048576,
+	}, {
+		name: "empty file, 416",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes */0")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		},
+		want: 0,
+	}, {
+		name: "empty file, 200",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(http.StatusOK)
+		},
+		want: 0,
+	}, {
+		name: "range ignored",
+		serve: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte("hello"))
+		},
+		wantErr: "unexpected answer",
+	}, {
+		name: "416 not empty",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes */5")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		},
+		wantErr: "unexpected answer",
+	}, {
+		name: "bad Content-Range",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0-0/*")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("x"))
+		},
+		wantErr: "Content-Range",
+	}, {
+		name: "not found",
+		serve: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusNotFound)
+		},
+		wantErr: "404",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ranges []string
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ranges = append(ranges, r.Header.Get("Range"))
+				tc.serve(w)
+			}))
+			t.Cleanup(host.Close)
+			f := newTestFs(t, host.URL)
+			size, err := f.sizeFromURL(context.Background(), host.URL+"/dl/1")
+			assert.Equal(t, []string{"bytes=0-0"}, ranges)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, size)
+		})
+	}
+}
+
+func TestNewObjectUnavailable(t *testing.T) {
+	ft := newFakeTree()
+	id := ft.addFile("0", "f", "bin", 10)
+	ft.downloadCode[id] = 604
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	_, err = f.NewObject(context.Background(), "f.bin")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "file unavailable")
+}
+
+func TestOpenUnknownSize(t *testing.T) {
+	ft := newFakeTree()
+	ft.addFile("0", "f", "bin", 100)
+	data := testData(100)
+	srv := newFakeServer(t, ft.handle(t))
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	o := entries[0].(fs.Object)
+	require.Equal(t, int64(-1), o.Size())
+	for _, tc := range []struct {
+		opt  fs.OpenOption
+		want []byte
+	}{
+		{&fs.RangeOption{Start: 10, End: 19}, data[10:20]},
+		{&fs.RangeOption{Start: 90, End: -1}, data[90:]},
+		{&fs.RangeOption{Start: -1, End: 5}, data[95:]},
+		{&fs.SeekOption{Offset: 42}, data[42:]},
+		{nil, data},
+	} {
+		var opts []fs.OpenOption
+		if tc.opt != nil {
+			opts = append(opts, tc.opt)
+		}
+		rc, err := o.Open(ctx, opts...)
+		require.NoError(t, err)
+		got, err := io.ReadAll(rc)
+		require.NoError(t, err)
+		require.NoError(t, rc.Close())
+		assert.Equal(t, tc.want, got, "%v", tc.opt)
+	}
 }
 
 // downloadFixture serves a 100-byte file "f.bin" in the root.
@@ -530,6 +687,10 @@ func downloadFixture(t *testing.T) (*fakeTree, *fakeServer, fs.Object, []byte) {
 	require.NoError(t, err)
 	o, err := f.NewObject(context.Background(), "f.bin")
 	require.NoError(t, err)
+	// Forget the size fetch of NewObject.
+	ft.mu.Lock()
+	ft.downloadCalls, ft.fileHostRanges = 0, nil
+	ft.mu.Unlock()
 	return ft, srv, o, data
 }
 
@@ -542,7 +703,7 @@ func TestOpenRange(t *testing.T) {
 	require.NoError(t, rc.Close())
 	assert.Equal(t, data[10:20], got)
 	assert.Equal(t, []string{"bytes=10-19"}, ft.fileHostRanges)
-	assert.Equal(t, []string{""}, ft.fileHostAuth, "no credentials to the file host")
+	assert.Equal(t, []string{"", ""}, ft.fileHostAuth, "no credentials to the file host (size fetch, download)")
 }
 
 func TestOpenWhole(t *testing.T) {
@@ -1022,7 +1183,7 @@ func TestUpdateReplaces(t *testing.T) {
 	entries, err := f.List(ctx, "d")
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	assert.Equal(t, int64(len(data)), entries[0].Size())
+	assert.Equal(t, int64(-1), entries[0].Size())
 	newID := entries[0].(*Object).id
 	assert.NotEqual(t, oldID, newID)
 	assert.Equal(t, newID, o.(*Object).id)
@@ -1370,6 +1531,23 @@ func TestPutExistingNameReplaces(t *testing.T) {
 	assert.NotContains(t, ft.deletedFiles, other)
 	assert.Equal(t, data, ft.fileContent(o.(*Object).id))
 	assert.Equal(t, int64(len(data)), o.Size())
+}
+
+func TestPutSizeWithoutFetch(t *testing.T) {
+	ft, f := uploadFixture(t)
+	f.opt.ExactSize = true
+	ctx := context.Background()
+	data := testData(1000) // lists as 0 KiB
+	src := object.NewStaticObjectInfo("f.bin", time.Now(), int64(len(data)), true, nil, nil)
+	o, err := f.Put(ctx, streamOnly(data), src)
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(data)), o.Size())
+
+	data = testData(2000)
+	src = object.NewStaticObjectInfo("f.bin", time.Now(), int64(len(data)), true, nil, nil)
+	require.NoError(t, o.Update(ctx, streamOnly(data), src))
+	assert.Equal(t, int64(len(data)), o.Size())
+	assert.Equal(t, 0, ft.downloadCalls, "the uploaded size needs no fetch")
 }
 
 func TestPutNewFileListsOnce(t *testing.T) {

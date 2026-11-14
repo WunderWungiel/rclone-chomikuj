@@ -2,7 +2,6 @@ package chomikuj
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/dircache"
 	"github.com/rclone/rclone/lib/rest"
@@ -57,14 +55,15 @@ func (f *Fs) serverExt(info *api.File) string {
 	return ext
 }
 
-// newObjectFromListing makes an Object from a listing entry.
-func (f *Fs) newObjectFromListing(remote, parentID string, info *api.File) *Object {
+// newObject makes an Object for the file info in the folder parentID,
+// of size bytes. info.Size is not used: in a listing it is in KiB.
+func (f *Fs) newObject(remote, parentID string, info *api.File, size int64) *Object {
 	return &Object{
 		fs:       f,
 		remote:   remote,
 		id:       info.FileID,
 		parentID: parentID,
-		size:     info.Size,
+		size:     size,
 		ext:      f.serverExt(info),
 		// The API exposes no modification time (see Fs.Precision), so
 		// like other backends without one (e.g. fichier) report the
@@ -73,30 +72,41 @@ func (f *Fs) newObjectFromListing(remote, parentID string, info *api.File) *Obje
 	}
 }
 
-// newObjectWithInfo makes an Object for remote. If info is nil the object is
-// looked up in its parent folder.
-func (f *Fs) newObjectWithInfo(ctx context.Context, remote string, info *api.File) (fs.Object, error) {
-	if info != nil {
-		dir, _ := dircache.SplitPath(remote)
-		parentID, err := f.dirCache.FindDir(ctx, dir, false)
-		if err != nil {
+// newUploadedObject makes an Object for the file info just uploaded (as
+// returned by upload), whose Size is the exact number of bytes uploaded.
+func (f *Fs) newUploadedObject(remote, parentID string, info *api.File) *Object {
+	return f.newObject(remote, parentID, info, info.Size)
+}
+
+// newListedObject makes an Object from the listing entry info, whose Size
+// is only in KiB: the size is unknown (-1), or with exact_size fetched.
+func (f *Fs) newListedObject(ctx context.Context, remote, parentID string, info *api.File) (*Object, error) {
+	size := int64(-1)
+	if f.opt.ExactSize {
+		var err error
+		if size, err = f.exactSize(ctx, info.FileID); err != nil {
 			return nil, err
 		}
-		return f.newObjectFromListing(remote, parentID, info), nil
 	}
+	return f.newObject(remote, parentID, info, size), nil
+}
+
+// findFile looks remote up in the listing of its parent folder, returning
+// the listing entry and the parent's ID. It returns fs.ErrorObjectNotFound
+// if there is none, or fs.ErrorIsDir if remote is a folder.
+func (f *Fs) findFile(ctx context.Context, remote string) (info *api.File, parentID string, err error) {
 	leaf, parentID, err := f.dirCache.FindPath(ctx, remote, false)
 	if err != nil {
 		if err == fs.ErrorDirNotFound {
-			return nil, fs.ErrorObjectNotFound
+			return nil, "", fs.ErrorObjectNotFound
 		}
-		return nil, err
+		return nil, "", err
 	}
-	var found *api.File
 	isDir := false
 	err = f.listAll(ctx, parentID, func(item listItem) bool {
 		if item.File != nil {
 			if sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) {
-				found = item.File
+				info = item.File
 				return true
 			}
 		} else if sameName(f.opt.Enc.ToStandardName(item.Folder.Name), leaf) {
@@ -104,16 +114,15 @@ func (f *Fs) newObjectWithInfo(ctx context.Context, remote string, info *api.Fil
 		}
 		return false
 	})
-	if err != nil {
-		return nil, err
+	switch {
+	case err != nil:
+		return nil, "", err
+	case info != nil:
+		return info, parentID, nil
+	case isDir:
+		return nil, "", fs.ErrorIsDir
 	}
-	if found != nil {
-		return f.newObjectFromListing(remote, parentID, found), nil
-	}
-	if isDir {
-		return nil, fs.ErrorIsDir
-	}
-	return nil, fs.ErrorObjectNotFound
+	return nil, "", fs.ErrorObjectNotFound
 }
 
 // Fs returns the parent Fs
@@ -155,26 +164,19 @@ func (o *Object) Hash(ctx context.Context, t hash.Type) (string, error) {
 // Open opens the file for read. The download URL is fetched afresh on every
 // call, as it can expire.
 func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	// With an unknown size (-1) the options are left as they are, and
+	// render as open-ended ranges ("bytes=10-").
 	fs.FixRangeOption(options, o.size)
-	var dl api.DownloadResponse
-	_, err := o.fs.call(ctx, "GET", "/api/v3/files/download", [][2]string{{"fileId", strconv.FormatInt(o.id, 10)}}, nil, &dl)
+	url, err := o.fs.downloadURL(ctx, o.id)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get download URL: %w", err)
-	}
-	switch {
-	case dl.Code == 604 || (dl.Code == 605 && dl.FileURL == ""):
-		return nil, fserrors.NoRetryError(fmt.Errorf("file unavailable (code %d: %s)", dl.Code, dl.Message))
-	case dl.Code != 0 && dl.Code != 605:
-		return nil, fserrors.NoRetryError(fmt.Errorf("download API error %d: %s", dl.Code, dl.Message))
-	case dl.FileURL == "":
-		return nil, fserrors.NoRetryError(errors.New("download API returned no file URL"))
+		return nil, err
 	}
 	var resp *http.Response
 	err = o.fs.pacer.Call(func() (bool, error) {
 		var err error
 		resp, err = o.fs.srv.Call(ctx, &rest.Opts{
 			Method:  "GET",
-			RootURL: dl.FileURL,
+			RootURL: url,
 			Options: options,
 		})
 		return shouldRetry(ctx, resp, err)
@@ -211,7 +213,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if err := o.fs.deleteReplaced(ctx, o.remote, older); err != nil {
 		return err
 	}
-	*o = *o.fs.newObjectFromListing(o.remote, dirID, info)
+	*o = *o.fs.newUploadedObject(o.remote, dirID, info)
 	return nil
 }
 

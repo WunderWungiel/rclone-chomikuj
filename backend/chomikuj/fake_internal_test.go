@@ -26,7 +26,9 @@ type fakeTree struct {
 	nextID   int
 	pageSize int
 	folders  map[string][]api.Folder // parent ID -> sub-folders
-	files    map[string][]api.File   // parent ID -> files
+	// files holds the files of each parent ID. Their Size is the exact
+	// byte size; listings report it in KiB rounded down, as the real API.
+	files map[string][]api.File
 	// omitCreateID makes folders/create answer without a FolderId.
 	omitCreateID bool
 	// created records the (encoded) names sent to folders/create.
@@ -112,9 +114,13 @@ func (ft *fakeTree) setContent(id int64, data []byte) {
 	ft.contents[id] = data
 }
 
-// startFileHost starts the file-content host: GET /dl/<fileId> with Range
-// support.
+// startFileHost starts the file-content host, unless it runs already:
+// GET /dl/<fileId> with Range support. For an empty file http.ServeContent
+// ignores the Range and answers 200 with "Content-Length: 0".
 func (ft *fakeTree) startFileHost(t *testing.T) {
+	if ft.fileHost != nil {
+		return
+	}
 	ft.fileHost = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ft.mu.Lock()
 		ft.fileHostRanges = append(ft.fileHostRanges, r.Header.Get("Range"))
@@ -240,12 +246,14 @@ func (ft *fakeTree) addFolderLocked(parent, name string) string {
 	return id
 }
 
+// addFile adds a file of size bytes (of testData) and returns its ID.
 func (ft *fakeTree) addFile(parent, name, typ string, size int64) int64 {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
 	ft.nextID++
 	id := int64(ft.nextID)
 	ft.files[parent] = append(ft.files[parent], api.File{FileID: id, FileName: name, FileType: typ, Size: size})
+	ft.contents[id] = testData(int(size))
 	return id
 }
 
@@ -259,8 +267,10 @@ func writeAPIError(w http.ResponseWriter, status, code int, msg string) {
 	writeJSON(w, map[string]any{"Code": code, "Message": msg})
 }
 
-// handle serves the folder endpoints.
+// handle serves the folder endpoints. It starts the file host, so that
+// files/download works.
 func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Request, body []byte) {
+	ft.startFileHost(t)
 	return func(w http.ResponseWriter, r *http.Request, body []byte) {
 		ft.mu.Lock()
 		defer ft.mu.Unlock()
@@ -285,7 +295,9 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 				if i < len(folders) {
 					out.Folders = append(out.Folders, folders[i])
 				} else {
-					out.Files = append(out.Files, files[i-len(folders)])
+					file := files[i-len(folders)]
+					file.Size /= 1024 // listings give KiB, rounded down
+					out.Files = append(out.Files, file)
 				}
 			}
 			writeJSON(w, out)
