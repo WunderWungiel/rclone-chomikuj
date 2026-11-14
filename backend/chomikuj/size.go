@@ -15,8 +15,13 @@ import (
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
+// errFileUnavailable is wrapped by the error of downloadURL when the file
+// is unavailable.
+var errFileUnavailable = errors.New("file unavailable")
+
 // downloadURL asks files/download for a URL to fetch the file id from.
-// Codes 604 and 605 without a URL mean the file is unavailable.
+// Codes 604 and 605 without a URL mean the file is unavailable: the error
+// then wraps errFileUnavailable.
 func (f *Fs) downloadURL(ctx context.Context, id int64) (string, error) {
 	var dl api.DownloadResponse
 	_, err := f.call(ctx, "GET", "/api/v3/files/download", [][2]string{{"fileId", strconv.FormatInt(id, 10)}}, nil, &dl)
@@ -25,7 +30,7 @@ func (f *Fs) downloadURL(ctx context.Context, id int64) (string, error) {
 	}
 	switch {
 	case dl.Code == 604 || (dl.Code == 605 && dl.FileURL == ""):
-		return "", fserrors.NoRetryError(fmt.Errorf("file unavailable (code %d: %s)", dl.Code, dl.Message))
+		return "", fserrors.NoRetryError(fmt.Errorf("%w (code %d: %s)", errFileUnavailable, dl.Code, dl.Message))
 	case dl.Code != 0 && dl.Code != 605:
 		return "", fserrors.NoRetryError(fmt.Errorf("download API error %d: %s", dl.Code, dl.Message))
 	case dl.FileURL == "":
@@ -46,6 +51,21 @@ func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
 		return 0, fmt.Errorf("couldn't get size of file %d: %w", id, err)
 	}
 	return size, nil
+}
+
+// fetchSize sets the size of o to the exact size of its file. If the file
+// is unavailable this is logged and the size is left as it is.
+func (o *Object) fetchSize(ctx context.Context) error {
+	size, err := o.fs.exactSize(ctx, o.id)
+	if errors.Is(err, errFileUnavailable) {
+		fs.Logf(o, "couldn't get exact size: %v", err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	o.size = size
+	return nil
 }
 
 // sizeFromURL GETs the first byte of the file at url and reads the total

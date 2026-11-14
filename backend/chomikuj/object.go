@@ -79,16 +79,16 @@ func (f *Fs) newUploadedObject(remote, parentID string, info *api.File) *Object 
 }
 
 // newListedObject makes an Object from the listing entry info, whose Size
-// is only in KiB: the size is unknown (-1), or with exact_size fetched.
+// is only in KiB: the size is unknown (-1), or with exact_size fetched
+// (see fetchSize).
 func (f *Fs) newListedObject(ctx context.Context, remote, parentID string, info *api.File) (*Object, error) {
-	size := int64(-1)
+	o := f.newObject(remote, parentID, info, -1)
 	if f.opt.ExactSize {
-		var err error
-		if size, err = f.exactSize(ctx, info.FileID); err != nil {
+		if err := o.fetchSize(ctx); err != nil {
 			return nil, err
 		}
 	}
-	return f.newObject(remote, parentID, info, size), nil
+	return o, nil
 }
 
 // findFile looks remote up in the listing of its parent folder, returning

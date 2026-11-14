@@ -624,16 +624,52 @@ func TestSizeFromURL(t *testing.T) {
 	}
 }
 
-func TestNewObjectUnavailable(t *testing.T) {
+// unavailableFixture has an unavailable file "gone.bin" (files/download
+// answers 604) beside a 1000-byte "ok.bin".
+func unavailableFixture(t *testing.T) (*fakeTree, *Fs) {
 	ft := newFakeTree()
-	id := ft.addFile("0", "f", "bin", 10)
-	ft.downloadCode[id] = 604
+	gone := ft.addFile("0", "gone", "bin", 10)
+	ft.addFile("0", "ok", "bin", 1000)
+	ft.downloadCode[gone] = 604
 	srv := newFakeServer(t, ft.handle(t))
 	f, err := testNewFs(t, srv, "")
 	require.NoError(t, err)
-	_, err = f.NewObject(context.Background(), "f.bin")
+	return ft, f.(*Fs)
+}
+
+func TestNewObjectUnavailable(t *testing.T) {
+	_, f := unavailableFixture(t)
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "gone.bin")
+	require.NoError(t, err, "an unavailable file is still found")
+	assert.Equal(t, int64(-1), o.Size())
+	o, err = f.NewObject(ctx, "ok.bin")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1000), o.Size())
+}
+
+func TestListExactSizeUnavailable(t *testing.T) {
+	_, f := unavailableFixture(t)
+	f.opt.ExactSize = true
+	entries, err := f.List(context.Background(), "")
+	require.NoError(t, err, "an unavailable file must not fail the listing")
+	got := map[string]int64{}
+	for _, e := range entries {
+		got[e.Remote()] = e.Size()
+	}
+	assert.Equal(t, map[string]int64{"gone.bin": -1, "ok.bin": 1000}, got)
+}
+
+func TestExactSizeOtherErrorsFail(t *testing.T) {
+	// Only an unavailable file gets size -1: other errors still fail.
+	ft, f := unavailableFixture(t)
+	ft.downloadCode[ft.files["0"][1].FileID] = 7
+	_, err := f.NewObject(context.Background(), "ok.bin")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file unavailable")
+	assert.Contains(t, err.Error(), "download API error 7")
+	f.opt.ExactSize = true
+	_, err = f.List(context.Background(), "")
+	require.Error(t, err)
 }
 
 func TestOpenUnknownSize(t *testing.T) {
