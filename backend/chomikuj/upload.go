@@ -124,9 +124,9 @@ func shouldRetryChunk(ctx context.Context, resp *http.Response, err error) (bool
 	return false, err
 }
 
-// maxUploadResyncs is how many times in a row a chunk may time out (408
-// or a network error) before the upload is abandoned, like the reference
-// client's 3 attempts.
+// maxUploadResyncs is how many chunks in a row may fail with an answer
+// that sends the upload back to partialUpload (see upload) before it is
+// abandoned, like the reference client's 3 attempts.
 const maxUploadResyncs = 3
 
 // partialUpload starts or resumes the upload of name into dirID.
@@ -217,10 +217,14 @@ func (r *chunkReader) chunk(offset int64) ([]byte, error) {
 // crc32String).
 //
 // partialUpload gives the URL to send chunks to and how much the server
-// already has. Each chunk answer means: 206 continue, 200 done, 408 the
-// chunk timed out (ask partialUpload again where to resume), 409 conflict,
-// 410 upload expired, 500 server error. 410 is not restarted here: the
-// error is retriable, so rclone's own retries start a fresh partialUpload.
+// already has. Each chunk answer means: 206 continue, 200 done, 409
+// conflict (the upload fails), 408 the chunk timed out, 410 the upload
+// expired, 500 server error. After 408, 410, 500 or a network error the
+// server may hold some, all or none of the chunk (or, after 410, a fresh
+// session may be needed), so partialUpload is asked again where to carry
+// on. Those resyncs share one budget of maxUploadResyncs chunks in a row;
+// when it runs out the error is marked with fserrors.RetryError so that
+// rclone's low-level retries start the whole Put again.
 func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size int64, crc string) (*api.File, []int64, error) {
 	name := f.opt.Enc.FromStandardName(leaf)
 	state, err := f.partialUpload(ctx, name, size, dirID, crc)
@@ -236,33 +240,21 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 			return nil, nil, err
 		}
 		status, answer, err := f.uploadChunk(ctx, state.URL, name, offset, chunk)
-		if err != nil && ctx.Err() == nil && isChunkTimeout(err) {
-			// Timed out: the server may hold some, all or none of
-			// the chunk, so ask it where to carry on.
+		if err != nil {
+			reason, resync := chunkResync(ctx, err)
+			if !resync {
+				return nil, nil, fmt.Errorf("upload of %q failed: %s: %w", leaf, reason, err)
+			}
 			resyncs++
 			if resyncs >= maxUploadResyncs {
-				return nil, nil, fmt.Errorf("upload of %q timed out %d times in a row: %w", leaf, resyncs, err)
+				return nil, nil, fserrors.RetryError(fmt.Errorf("upload of %q failed %d times in a row (last: %s): %w", leaf, resyncs, reason, err))
 			}
-			fs.Debugf(f, "Upload of %q at %d timed out, asking where to resume: %v", leaf, offset, err)
+			fs.Debugf(f, "Upload of %q at %d failed (%s), asking where to resume: %v", leaf, offset, reason, err)
 			if state, err = f.partialUpload(ctx, name, size, dirID, crc); err != nil {
 				return nil, nil, err
 			}
 			offset, done = state.Chunk, state.UploadCompleted
 			continue
-		}
-		if err != nil {
-			var apiErr *api.Error
-			if errors.As(err, &apiErr) {
-				switch apiErr.Status {
-				case http.StatusConflict:
-					return nil, nil, fmt.Errorf("upload of %q failed: conflict: %w", leaf, err)
-				case http.StatusGone:
-					return nil, nil, fmt.Errorf("upload of %q failed: upload expired: %w", leaf, err)
-				case http.StatusInternalServerError:
-					return nil, nil, fmt.Errorf("upload of %q failed: server error: %w", leaf, err)
-				}
-			}
-			return nil, nil, fmt.Errorf("upload of %q failed: %w", leaf, err)
 		}
 		resyncs = 0
 		switch status {
@@ -281,14 +273,30 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 	return f.findUploaded(ctx, leaf, dirID, size)
 }
 
-// isChunkTimeout reports whether a chunk POST error means the chunk may or
-// may not have arrived: HTTP 408 or a network error not known to be final.
-func isChunkTimeout(err error) bool {
+// chunkResync describes a failed chunk POST and reports whether the upload
+// should ask partialUpload where to carry on (see upload) rather than fail.
+func chunkResync(ctx context.Context, err error) (reason string, resync bool) {
+	if ctx.Err() != nil {
+		return "cancelled", false
+	}
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {
-		return apiErr.Status == http.StatusRequestTimeout
+		switch apiErr.Status {
+		case http.StatusRequestTimeout:
+			return "timed out", true
+		case http.StatusGone:
+			return "upload expired", true
+		case http.StatusInternalServerError:
+			return "server error", true
+		case http.StatusConflict:
+			return "conflict", false
+		}
+		return fmt.Sprintf("HTTP %d", apiErr.Status), false
 	}
-	return !fserrors.IsNoRetryError(err)
+	if fserrors.IsNoRetryError(err) {
+		return "error", false
+	}
+	return "network error", true
 }
 
 // findUploaded finds the file just uploaded as leaf into dirID: the one

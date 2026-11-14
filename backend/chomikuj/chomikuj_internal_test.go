@@ -835,11 +835,53 @@ func TestUploadGivesUpAfterRepeated408(t *testing.T) {
 	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "timed out")
+	assert.True(t, fserrors.IsRetryError(err), "rclone should restart the Put: %v", err)
 	assert.Len(t, ft.chunks, 3)
 }
 
+func TestUploadResyncsAfter410And500(t *testing.T) {
+	// An expired upload (410) or a server error (500) on a chunk asks
+	// partialUpload where to carry on, like a 408.
+	for _, status := range []int{http.StatusGone, http.StatusInternalServerError} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			ft, f := uploadFixture(t)
+			ft.chunkStatus[2] = status
+			data := testData(1258291)
+			info, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"0-524288", "524288-1048576", "524288-1048576", "1048576-1258291"}, chunkRanges(ft))
+			assert.Len(t, ft.partialCalls, 2)
+			assert.Equal(t, data, ft.fileContent(info.FileID))
+		})
+	}
+}
+
+func TestUploadRetryErrorAfterRepeated500(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ft.chunkStatus[1], ft.chunkStatus[2], ft.chunkStatus[3] = 500, 500, 500
+	data := testData(1000)
+	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.Error(t, err)
+	assert.True(t, fserrors.IsRetryError(err), "rclone should restart the Put: %v", err)
+	assert.Contains(t, err.Error(), "server error")
+	assert.Len(t, ft.chunks, 3)
+}
+
+func TestUploadResyncBudgetIsShared(t *testing.T) {
+	// 408, 410 and 500 in a row share one budget.
+	ft, f := uploadFixture(t)
+	ft.chunkStatus[1], ft.chunkStatus[2], ft.chunkStatus[3] = 408, 410, 500
+	data := testData(1000)
+	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.Error(t, err)
+	assert.True(t, fserrors.IsRetryError(err), "rclone should restart the Put: %v", err)
+	assert.Len(t, ft.chunks, 3)
+	assert.Len(t, ft.partialCalls, 3)
+}
+
 func TestUploadChunkErrors(t *testing.T) {
-	for status, msg := range map[int]string{409: "conflict", 410: "expired", 500: "server error", 404: "HTTP 404"} {
+	// 410 and 500 are resynced instead: see TestUploadResyncsAfter410And500.
+	for status, msg := range map[int]string{409: "conflict", 404: "HTTP 404"} {
 		ft, f := uploadFixture(t)
 		ft.chunkStatus[1] = status
 		data := testData(10)
