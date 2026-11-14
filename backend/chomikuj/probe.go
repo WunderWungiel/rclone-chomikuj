@@ -3,7 +3,6 @@ package chomikuj
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,50 +63,6 @@ func (p *ProbeClient) Raw(ctx context.Context, method, path string, query [][2]s
 		opts.Body = bytes.NewReader(reqBody)
 		opts.ContentType = "application/json"
 	}
-	return p.do(ctx, &opts)
-}
-
-// Signing variants for RawVariant: which bytes are sent as the body and
-// which are signed. "Escaped" is encodeBody's output (non-ASCII as
-// \uXXXX, what the backend sends); "UTF-8" is the same JSON with the
-// characters left as UTF-8.
-const (
-	SendEscapedSignEscaped = iota // what the backend does
-	SendUTF8SignUTF8
-	SendEscapedSignUTF8
-	SendUTF8SignEscaped
-)
-
-// RawVariant is Raw with a choice of body encoding and signed bytes (see
-// the Send… constants), to find which form the server checks the Token
-// against.
-func (p *ProbeClient) RawVariant(ctx context.Context, method, path string, in any, variant int) (status int, header http.Header, body []byte, err error) {
-	escaped, err := encodeBody(in)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(in); err != nil {
-		return 0, nil, nil, err
-	}
-	utf8Body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	send, sign := escaped, escaped
-	switch variant {
-	case SendUTF8SignUTF8:
-		send, sign = utf8Body, utf8Body
-	case SendEscapedSignUTF8:
-		sign = utf8Body
-	case SendUTF8SignEscaped:
-		send = utf8Body
-	}
-	headers := map[string]string{"Token": api.Sign(path, sign)}
-	if key := p.f.currentKey(); key != "" {
-		headers["Api-Key"] = key
-	}
-	opts := rest.Opts{Method: method, Path: path, ExtraHeaders: headers, IgnoreStatus: true,
-		Body: bytes.NewReader(send), ContentType: "application/json"}
 	return p.do(ctx, &opts)
 }
 

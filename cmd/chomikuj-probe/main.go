@@ -6,9 +6,9 @@
 //
 //	CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe
 //
-// With CHOMIKUJ_PROBE_NAMES=1 it only runs the name experiment: it creates
-// folders with non-ASCII names under four signing variants and reports
-// which ones the server accepts.
+// With CHOMIKUJ_PROBE_NAMES=1 it only runs the name check: it creates
+// folders with non-ASCII names and reports whether the server accepted
+// them and how it stored them.
 //
 // Everything happens inside a fresh rclone-probe-<timestamp> folder, which is
 // deleted at the end, also when a step fails. The raw output contains your
@@ -318,8 +318,8 @@ func (p *probe) run() (err error) {
 	return p.steps(root)
 }
 
-// probeNames are folder names with characters the backend sends as
-// \uXXXX escapes: Polish letters, and the replacement characters
+// probeNames are folder names with non-ASCII characters: Polish letters,
+// and the replacement characters
 // rclone's encoder uses for a trailing space, '?', a trailing period and
 // control characters, plus one outside the BMP.
 var probeNames = []string{
@@ -332,30 +332,18 @@ var probeNames = []string{
 	"emoji😀",
 }
 
-// nameSteps finds which body encoding and signed bytes the server accepts
-// for names with non-ASCII characters (folders/create answered 403
-// "Request token is invalid" for them in the integration suite), then
-// lists the folder to show how each accepted name was stored.
+// nameSteps checks that folders/create accepts names with non-ASCII
+// characters as the backend signs them (they were refused with 403
+// "Request token is invalid" while the body was sent with \uXXXX escapes),
+// then lists the folder to show how each name was stored.
 func (p *probe) nameSteps(root api.ID) error {
-	variants := []string{"send-escaped-sign-escaped", "send-utf8-sign-utf8", "send-escaped-sign-utf8", "send-utf8-sign-escaped"}
 	for i, name := range probeNames {
-		var ok []string
-		for v, vname := range variants {
-			folder := fmt.Sprintf("n%d v%d %s", i, v, name)
-			in := map[string]any{"FolderName": folder, "ParentId": string(root)}
-			st, h, body, err := p.c.RawVariant(p.ctx, "POST", apiPrefix+"/folders/create", in, v)
-			if err != nil {
-				return fmt.Errorf("names %q %s: %w", name, vname, err)
-			}
-			step := fmt.Sprintf("names-%d-%s", i, vname)
-			if err := p.save(step, map[string]any{"variant": vname, "body": in}, st, h, body, ""); err != nil {
-				return err
-			}
-			if st == http.StatusOK {
-				ok = append(ok, vname)
-			}
+		folder := fmt.Sprintf("n%d %s", i, name)
+		st, _, err := p.call(fmt.Sprintf("names-%d", i), "POST", "/folders/create", nil, map[string]any{"FolderName": folder, "ParentId": string(root)})
+		if err != nil {
+			return err
 		}
-		p.note("name %q: accepted by %v", name, ok)
+		p.note("name %q: folders/create -> HTTP %d", name, st)
 	}
 	l, _, err := p.list("names-list", root)
 	if err != nil {

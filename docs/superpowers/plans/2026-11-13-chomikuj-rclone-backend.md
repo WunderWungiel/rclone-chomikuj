@@ -21,7 +21,7 @@
 |---|---|
 | Base URL | `https://mobile.chomikuj.pl` |
 | User-Agent | `android/3.8.4 (python; python)` (any `android/x.y.z (...)` UA seems accepted; make it a config option) |
-| Signing | header `Token: md5hex( (pathAndQuery + body + SECRET)[1:] )`, where `SECRET = "wzrwYua$.DSe8suk!` + "`" + `'2"` (that is, the characters ``wzrwYua$.DSe8suk!`'2``), `pathAndQuery` starts with `/`, so `[1:]` drops the leading slash. `body` is the exact JSON bytes sent (compact, `separators=(",",":")`), or empty. |
+| Signing | header `Token: md5hex( (pathAndQuery + body + SECRET)[1:] )`, where `SECRET = "wzrwYua$.DSe8suk!` + "`" + `'2"` (that is, the characters ``wzrwYua$.DSe8suk!`'2``), `pathAndQuery` starts with `/`, so `[1:]` drops the leading slash. `body` is the exact JSON bytes sent (compact, no HTML escaping, non-ASCII characters as UTF-8), or empty. Measured: the server checks the Token against the UTF-8 characters, so signing a body with `\uXXXX` escapes for non-ASCII (Python's `json.dumps` default, which the reference client sends) gets 403 "Request token is invalid". |
 | Auth | `POST /api/v3/account/login` `{"AccountName","Password"}` → `{ApiKey, AccountId, AccountName}`; afterwards every call sends header `Api-Key: <ApiKey>` |
 | Errors | non-2xx; JSON body `{"Code":int,"Message":str}`. `401`+`Code 2` = account password required, `401`+`Code 12` = folder password required. Cloudflare challenge = HTML body / `cf-mitigated: challenge` header. |
 

@@ -120,8 +120,9 @@ func TestCallLogsInLazily(t *testing.T) {
 
 func TestCallBodyEncoding(t *testing.T) {
 	var got []byte
+	var gotToken string
 	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
-		got = body
+		got, gotToken = body, r.Header.Get("Token")
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 		_, _ = w.Write([]byte(`{}`))
 	})
@@ -129,8 +130,11 @@ func TestCallBodyEncoding(t *testing.T) {
 	in := map[string]any{"FolderName": "ż<&>😀\x7f", "ParentId": "0"}
 	_, err := f.call(context.Background(), "POST", "/api/v3/folders/create", nil, in, nil)
 	require.NoError(t, err)
-	// Mirrors Python json.dumps(separators=(",",":")) with ensure_ascii
-	assert.Equal(t, `{"FolderName":"\u017c<&>\ud83d\ude00\u007f","ParentId":"0"}`, string(got))
+	// Compact UTF-8, no HTML escaping: the real server checks the Token
+	// against the characters themselves, not \uXXXX escapes (a name with
+	// ż was refused with 403 "Request token is invalid" when escaped).
+	assert.Equal(t, "{\"FolderName\":\"ż<&>😀\x7f\",\"ParentId\":\"0\"}", string(got))
+	assert.Equal(t, api.Sign("/api/v3/folders/create", got), gotToken)
 }
 
 func TestCallRelogsOn401(t *testing.T) {

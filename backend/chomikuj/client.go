@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
@@ -103,9 +101,12 @@ func shouldRetry(ctx context.Context, resp *http.Response, err error) (bool, err
 	return fserrors.ShouldRetry(err) || fserrors.ShouldRetryHTTP(resp, retryErrorCodes), err
 }
 
-// encodeBody marshals in the way Python's json.dumps(separators=(",", ":"))
-// does: compact, no HTML escaping, all non-ASCII (and DEL) as \uXXXX. The
-// server checks the signature against the exact bytes sent.
+// encodeBody marshals in as compact JSON with no HTML escaping and
+// non-ASCII characters left as UTF-8. The Token is the signature of these
+// exact bytes: the server checks it against the characters themselves, so
+// a body with \uXXXX escapes for non-ASCII characters (what Python's
+// json.dumps sends by default) is refused with 403 "Request token is
+// invalid".
 func encodeBody(in any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -113,20 +114,7 @@ func encodeBody(in any) ([]byte, error) {
 	if err := enc.Encode(in); err != nil {
 		return nil, err
 	}
-	raw := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	out := make([]byte, 0, len(raw))
-	for i := 0; i < len(raw); {
-		r, size := utf8.DecodeRune(raw[i:])
-		if r < 0x7f || (r == utf8.RuneError && size == 1) {
-			out = append(out, raw[i:i+size]...)
-		} else if r1, r2 := utf16.EncodeRune(r); r1 != 0xFFFD {
-			out = append(out, fmt.Sprintf(`\u%04x\u%04x`, r1, r2)...)
-		} else {
-			out = append(out, fmt.Sprintf(`\u%04x`, r)...)
-		}
-		i += size
-	}
-	return out, nil
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // encodeQuery builds the query string in the given order
