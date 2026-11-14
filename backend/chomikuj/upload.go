@@ -97,16 +97,14 @@ func (f *Fs) uploadChunk(ctx context.Context, url, name string, offset int64, ch
 // maxChunkAnswer caps how much of a chunk POST's answer is read.
 const maxChunkAnswer = 64 * 1024
 
-// logChunkAnswer debug-logs the answer to the final chunk if it names a
-// FileId. Nothing relies on it yet: it shows on real runs whether the
-// listing after an upload could be skipped.
-func (f *Fs) logChunkAnswer(leaf string, body []byte) {
-	var answer struct {
-		FileID any `json:"FileId"`
+// finalFileID returns the FileId the server named in its answer to the
+// final chunk, or 0 if the answer is not a success with a FileId.
+func finalFileID(answer []byte) int64 {
+	var out api.UploadChunkResponse
+	if json.Unmarshal(answer, &out) != nil || !out.IsSuccess {
+		return 0
 	}
-	if json.Unmarshal(body, &answer) == nil && answer.FileID != nil {
-		fs.Debugf(f, "Upload of %q: final chunk answered FileId %v: %s", leaf, answer.FileID, body)
-	}
+	return max(out.FileID, 0)
 }
 
 // chunkRetryCodes are the statuses for which a chunk is re-sent as is.
@@ -234,6 +232,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 	src := newChunkReader(in, size, int64(f.opt.ChunkSize))
 	offset := state.Chunk
 	resyncs := 0
+	var fileID int64 // from the final chunk answer; 0 if there was none
 	for done := state.UploadCompleted; !done; {
 		chunk, err := src.chunk(offset)
 		if err != nil {
@@ -259,7 +258,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 		resyncs = 0
 		switch status {
 		case http.StatusOK:
-			f.logChunkAnswer(leaf, answer)
+			fileID = finalFileID(answer)
 			done = true
 		case http.StatusPartialContent:
 			if len(chunk) == 0 {
@@ -270,7 +269,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 			return nil, nil, fmt.Errorf("upload of %q failed: unexpected HTTP status %d", leaf, status)
 		}
 	}
-	return f.findUploaded(ctx, leaf, dirID, size)
+	return f.findUploaded(ctx, leaf, dirID, size, fileID)
 }
 
 // chunkResync describes a failed chunk POST and reports whether the upload
@@ -299,19 +298,28 @@ func chunkResync(ctx context.Context, err error) (reason string, resync bool) {
 	return "network error", true
 }
 
-// findUploaded finds the file just uploaded as leaf into dirID: the one
-// with that name and size and the highest FileId. From the same listing it
-// also returns the IDs of the older files of that name (lower FileId, any
-// size), which the upload replaces.
-func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (found *api.File, older []int64, err error) {
+// findUploaded finds the file just uploaded as leaf into dirID. With a
+// fileID (from the final chunk answer) it is the file with that FileId,
+// which fails if the listing doesn't have it. Without one (fileID 0) it is
+// the file with the display name leaf and the highest FileId. Either way
+// the listing gives the server's real name and type, and the returned file
+// has Size set to size, the bytes uploaded, because a listing only has KiB.
+// From the same listing it also returns the IDs of the older files of that
+// name (lower FileId, any size), which the upload replaces.
+func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size, fileID int64) (found *api.File, older []int64, err error) {
 	var same []int64
 	err = f.listAll(ctx, dirID, func(item listItem) bool {
-		if item.File == nil || !sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) {
+		if item.File == nil {
 			return false
 		}
-		same = append(same, item.File.FileID)
-		if item.File.Size == size && (found == nil || item.File.FileID > found.FileID) {
+		if fileID != 0 && item.File.FileID == fileID {
 			found = item.File
+		}
+		if sameName(f.opt.Enc.ToStandardName(fileDisplayName(item.File)), leaf) {
+			same = append(same, item.File.FileID)
+			if fileID == 0 && (found == nil || item.File.FileID > found.FileID) {
+				found = item.File
+			}
 		}
 		return false
 	})
@@ -319,14 +327,19 @@ func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size int64) (
 		return nil, nil, fmt.Errorf("couldn't find uploaded file %q: %w", leaf, err)
 	}
 	if found == nil {
+		if fileID != 0 {
+			return nil, nil, fmt.Errorf("uploaded %q as FileId %d but couldn't find it in its folder", leaf, fileID)
+		}
 		return nil, nil, fmt.Errorf("uploaded %q but couldn't find it in its folder", leaf)
 	}
+	file := *found
+	file.Size = size
 	for _, id := range same {
-		if id < found.FileID {
+		if id < file.FileID {
 			older = append(older, id)
 		}
 	}
-	return found, older, nil
+	return &file, older, nil
 }
 
 // spoolDir is the directory for spooled uploads: "" is the default

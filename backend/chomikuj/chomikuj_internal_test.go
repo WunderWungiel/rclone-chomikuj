@@ -903,18 +903,40 @@ func TestUploadAlreadyComplete(t *testing.T) {
 	assert.Equal(t, id, info.FileID)
 }
 
-func TestUploadPicksHighestMatchingID(t *testing.T) {
+func TestUploadFallbackPicksHighestID(t *testing.T) {
 	ft, f := uploadFixture(t)
 	oldest := ft.addFile("0", "F", "BIN", 10)
 	newer := ft.addFile("0", "f", "bin", 10)
-	ft.addFile("0", "f", "bin", 11) // wrong size, but newer
-	ft.addFile("0", "g", "bin", 10) // other name
+	newest := ft.addFile("0", "f", "bin", 11) // any size counts in the fallback
+	ft.addFile("0", "g", "bin", 10)           // other name
 	ft.uploadCompleted = true
 	data := testData(10)
 	info, older, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
 	require.NoError(t, err)
-	assert.Equal(t, newer, info.FileID)
-	assert.Equal(t, []int64{oldest}, older, "only same-name files older than the upload are replaced")
+	assert.Equal(t, newest, info.FileID)
+	assert.Equal(t, int64(10), info.Size)
+	assert.ElementsMatch(t, []int64{oldest, newer}, older, "only same-name files older than the upload are replaced")
+}
+
+func TestUploadFindsFileByAnsweredID(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ft.decoyAfterUpload = true
+	data := testData(10)
+	info, older, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
+	require.NoError(t, err)
+	assert.Equal(t, ft.nextID-1, int(info.FileID), "the answered file, not the newer decoy of the same name and size")
+	assert.Equal(t, int64(10), info.Size)
+	assert.Empty(t, older)
+}
+
+func TestUploadAnsweredIDNotListed(t *testing.T) {
+	ft, f := uploadFixture(t)
+	ft.answerFileID = 999999
+	data := testData(10)
+	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", 10, crc32String(crc32.ChecksumIEEE(data)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "f.bin")
+	assert.Contains(t, err.Error(), "999999")
 }
 
 func TestUploadEmptyFile(t *testing.T) {

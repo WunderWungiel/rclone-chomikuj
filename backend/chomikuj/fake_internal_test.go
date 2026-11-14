@@ -54,6 +54,11 @@ type fakeTree struct {
 	partialCalls []api.PartialUploadRequest
 	// uploadCompleted makes partialUpload answer UploadCompleted:true.
 	uploadCompleted bool
+	// decoyAfterUpload makes a finished upload also list a second file of
+	// the same name and size, with a higher FileId than the new one.
+	decoyAfterUpload bool
+	// answerFileID, when not 0, replaces the FileId in the final chunk answer.
+	answerFileID int64
 	// chunks records the chunk POSTs received.
 	chunks []fakeChunk
 	// chunkStatus, if set for the n-th chunk POST (1-based), is answered
@@ -197,7 +202,15 @@ func (ft *fakeTree) startUploadHost(t *testing.T) {
 		folder := string(up.req.FolderID)
 		ft.files[folder] = append(ft.files[folder], api.File{FileID: id, FileName: name, FileType: typ, Size: up.req.Size})
 		ft.contents[id] = up.data
-		w.WriteHeader(http.StatusOK)
+		answerID := id
+		if ft.decoyAfterUpload {
+			ft.nextID++
+			ft.files[folder] = append(ft.files[folder], api.File{FileID: int64(ft.nextID), FileName: name, FileType: typ, Size: up.req.Size})
+		}
+		if ft.answerFileID != 0 {
+			answerID = ft.answerFileID
+		}
+		writeJSON(w, api.UploadChunkResponse{IsSuccess: true, FileID: answerID})
 	}))
 	t.Cleanup(ft.uploadHost.Close)
 }
