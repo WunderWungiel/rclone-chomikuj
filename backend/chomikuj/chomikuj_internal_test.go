@@ -571,6 +571,24 @@ func TestSizeFromURL(t *testing.T) {
 		},
 		want: 5,
 	}, {
+		// the real server sends the whole file for bytes=0-0
+		name: "partial, whole file (real server)",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0-1048575/1048576")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(make([]byte, 1048576))
+		},
+		want: 1048576,
+	}, {
+		// the real server's answer for an empty file
+		name: "empty file, 206 (real server)",
+		serve: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0--1/0")
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(http.StatusPartialContent)
+		},
+		want: 0,
+	}, {
 		name: "empty file, 416",
 		serve: func(w http.ResponseWriter) {
 			w.Header().Set("Content-Range", "bytes */0")

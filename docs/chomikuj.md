@@ -33,10 +33,8 @@ service with the probe. What is known:
 - An invalid API key answers `401`; the backend logs in again. Whether and
   when a key expires on its own was not measured.
 - There is no up-front file size limit (an upload of 4 TiB was accepted).
-
-Not yet known: whether downloading your own files counts against the
-transfer quota. A 10-byte download did not change the figure, but it is
-only shown in KiB, so the result is inconclusive.
+- Downloading your own files does not count against the transfer quota:
+  a full 2 MiB download left `Transfer` unchanged.
 
 If you have a throwaway account you can help by running the probe, which
 records raw API responses:
@@ -156,9 +154,9 @@ otherwise.
 
 ### Transfer quota and Cloudflare
 
-It is not yet known whether downloading your own files consumes your
-transfer quota; assume it may. Use modest parallelism, for
-example `--transfers 2 --checkers 4`.
+Downloading your own files does not consume transfer quota (measured
+with a 2 MiB download). Still use modest parallelism, for example
+`--transfers 2 --checkers 4`.
 
 If requests fail with `blocked by Cloudflare challenge`, Cloudflare is
 serving an interactive challenge to the client. The backend does not

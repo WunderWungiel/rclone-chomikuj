@@ -129,8 +129,10 @@ func rangeTotal(cr string) (int64, bool) {
 	if i < 0 {
 		return 0, false
 	}
+	// N may be 0: the real server answers bytes=0-0 of an empty file
+	// with 206 "bytes 0--1/0".
 	size, err := strconv.ParseInt(rng[i+1:], 10, 64)
-	if err != nil || size < 1 {
+	if err != nil || size < 0 {
 		return 0, false
 	}
 	return size, true

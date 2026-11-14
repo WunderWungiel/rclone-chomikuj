@@ -53,7 +53,7 @@ Legacy ChomikBox API (MD5 password hash `Auth`, `Download` with `agreementInfo`/
 3. **Delete is permanent:** no trash folder appears. Deleting a folder deletes its contents.
 4. **Duplicate names:** same-name uploads are renamed by the server, never deduplicated, even with identical content (`one`, `one(1)`, `one(2)`, all `FileType "bin"`). `files/changeName` sets `FileName` literally and keeps `FileType`. A trailing period is stripped (`dot.` lists as `FileName "dot"`, `FileType ""`).
 5. **Upload answer:** the final chunk answers `200` `{"IsSuccess":true,"FileId":<id>}`; earlier chunks answer `206` with an empty body.
-6. **Download quota:** `account/transfer` did not change after a 10-byte download; inconclusive (KiB resolution), so still unknown whether own downloads cost quota.
+6. **Download quota:** downloading your own files is free: a full 2 MiB download left `account/transfer` → `Transfer` unchanged (51200 KiB before and after).
 7. **Maximum file size:** `partialUpload` accepted `Size` = 4 TiB, so there is no up-front limit.
 8. **Zero-byte uploads work:** `partialUpload` with `Size` 0, one chunk with `File-Range: 0-0`, and a normal final answer `{"IsSuccess":true,"FileId":<id>}`; the file is listed.
 
