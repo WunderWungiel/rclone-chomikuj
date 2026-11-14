@@ -100,15 +100,20 @@ the listing.
 
 ### Restricted filename characters
 
-The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,RightPeriod,InvalidUtf8,Dot`
-(the rclone base set plus Windows-reserved characters, backslash, leading
-and trailing spaces, a trailing period and invalid UTF-8). The trailing
-period is encoded because the server splits names at the last dot into
-name and extension and strips a trailing period (`dot.` is stored as
-`dot`), so without the encoding such a name would not round-trip. This was
-confirmed on the real service. The rest of the default set has not yet been
-checked with `rclone test info`, see Development below. Names are compared
-case-insensitively.
+The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,LeftSpace,LeftPeriod,LeftCrLfHtVt,RightSpace,RightPeriod,RightCrLfHtVt,InvalidUtf8,Dot`
+(the rclone base set plus Windows-reserved characters, backslash, control
+characters, leading and trailing spaces and CR/LF/HT/VT, a leading and a
+trailing period, and invalid UTF-8). On the real service:
+
+- the server splits names at the last dot into name and extension and
+  strips a trailing period (`dot.` is stored as `dot`);
+- a name starting with a period never shows up in listings;
+- a leading or trailing CR, LF, HT or VT is trimmed from folder names, and
+  a file name with a control character gets no upload URL.
+
+Without the encoding such names would not round-trip. The rest of the
+default set has not yet been checked with `rclone test info`, see
+Development below. Names are compared case-insensitively.
 
 ### Renames that change the extension
 
@@ -245,7 +250,7 @@ Properties:
 - Config:      encoding
 - Env Var:     RCLONE_CHOMIKUJ_ENCODING
 - Type:        Encoding
-- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,RightPeriod,InvalidUtf8,Dot
+- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,LeftSpace,LeftPeriod,LeftCrLfHtVt,RightSpace,RightPeriod,RightCrLfHtVt,InvalidUtf8,Dot
 
 #### --chomikuj-exact-size
 
@@ -332,5 +337,6 @@ To run everything as rclone's CI would:
 go run github.com/rclone/rclone/fstest/test_all -backends chomikuj
 ```
 
-None of this has been run yet; the integration results and `encoding` are
-pending.
+The integration suite passes against the real service (2026-11-14). The
+mount smoke test, `rclone test info` and `test_all` have not been run yet,
+so the `encoding` may still miss characters.

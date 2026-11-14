@@ -91,8 +91,16 @@ func init() {
 				encoder.EncodeInvalidUtf8 |
 				encoder.EncodeLeftSpace |
 				encoder.EncodeRightSpace |
-				// Provisional: the server splits the extension at the
-				// last dot, so a trailing dot likely doesn't survive.
+				// The server strips control characters (a leading or
+				// trailing CR, LF, HT or VT is trimmed from folder
+				// names, and an upload with one gets no upload URL).
+				encoder.EncodeCtl |
+				encoder.EncodeLeftCrLfHtVt |
+				encoder.EncodeRightCrLfHtVt |
+				// A name starting with a dot never shows up in listings.
+				encoder.EncodeLeftPeriod |
+				// The server splits the extension at the last dot and
+				// strips a trailing one (dot. is stored as dot).
 				encoder.EncodeRightPeriod,
 		}, {
 			Name: "exact_size",
