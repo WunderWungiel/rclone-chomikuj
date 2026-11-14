@@ -91,6 +91,9 @@ requests per listed file (a download URL and a 1-byte ranged GET), so
 listing large folders is slower. It is recommended for `sync` and `check`,
 which then compare sizes. The integration tests run with it on.
 
+`rclone mount` and `rclone serve` need `--chomikuj-exact-size`: they show
+a file of unknown size as 0 bytes, and reading it can stop there.
+
 Looking up a single file by path always fetches the exact size, and so
 does an object returned from an upload. A file that the service reports as
 unavailable for download (codes 604/605), or whose ranged GET answers in a
@@ -124,7 +127,9 @@ rclone does not already know both (streamed input from `rclone rcat`,
 writes through `rclone mount`), the data is **spooled to a temporary file**
 in the system temp directory first. Make sure there is space for it.
 
-For `rclone mount` use `--vfs-cache-mode writes` (or `full`).
+For `rclone mount` use `--vfs-cache-mode writes` (or `full`), and
+`--chomikuj-exact-size` so that listed files show their real size (see
+Sizes above). The same goes for `rclone serve`.
 
 Uploading a name that already exists, or updating an object, replaces it
 in three steps: the new content is uploaded (the server names it
@@ -244,19 +249,6 @@ Properties:
 - Type:        Encoding
 - Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,RightPeriod,InvalidUtf8,Dot
 
-#### --chomikuj-root-folder-id
-
-ID of the folder to use as root.
-
-Defaults to "0", the account root.
-
-Properties:
-
-- Config:      root_folder_id
-- Env Var:     RCLONE_CHOMIKUJ_ROOT_FOLDER_ID
-- Type:        string
-- Default:     "0"
-
 #### --chomikuj-exact-size
 
 Fetch the exact size of each listed file.
@@ -275,6 +267,19 @@ Properties:
 - Env Var:     RCLONE_CHOMIKUJ_EXACT_SIZE
 - Type:        bool
 - Default:     false
+
+#### --chomikuj-root-folder-id
+
+ID of the folder to use as root.
+
+Defaults to "0", the account root.
+
+Properties:
+
+- Config:      root_folder_id
+- Env Var:     RCLONE_CHOMIKUJ_ROOT_FOLDER_ID
+- Type:        string
+- Default:     "0"
 
 #### --chomikuj-description
 
@@ -303,11 +308,12 @@ Without `-remote` the integration test is skipped. The empty
 for it when run outside the rclone source tree.
 
 To smoke-test a mount (needs the `TestChomikuj` remote; `--vfs-cache-mode
-writes` is required because the size and CRC32 must be known before upload):
+writes` is required because the size and CRC32 must be known before upload,
+and `--chomikuj-exact-size` so that files don't show as 0 bytes):
 
 ```console
 mkdir -p /tmp/mnt
-./rclone mount TestChomikuj: /tmp/mnt --vfs-cache-mode writes &
+./rclone mount TestChomikuj: /tmp/mnt --vfs-cache-mode writes --chomikuj-exact-size &
 cp somefile.txt /tmp/mnt/
 ls -l /tmp/mnt
 mv /tmp/mnt/somefile.txt /tmp/mnt/renamed.txt
