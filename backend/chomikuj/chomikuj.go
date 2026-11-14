@@ -3,6 +3,7 @@ package chomikuj
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -368,10 +369,15 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	return f.newUploadedObject(remote, dirID, info), nil
 }
 
+// errOldRemoved is wrapped by the error of finishReplace when the older
+// files are deleted but the new file couldn't be renamed.
+var errOldRemoved = errors.New("the old file is already removed")
+
 // finishReplace completes an upload of info as leaf (the name of remote):
 // it deletes the older files of that name, then, if the server gave the new
 // file another name (it renames same-name uploads to e.g. "a(1).bin"), renames
 // it to leaf. The new file only ever replaces the old one once it is complete.
+// If only the rename fails the error wraps errOldRemoved.
 func (f *Fs) finishReplace(ctx context.Context, remote, leaf string, older []int64, info *api.File) error {
 	if err := f.deleteReplaced(ctx, remote, older); err != nil {
 		return err
@@ -381,7 +387,7 @@ func (f *Fs) finishReplace(ctx context.Context, remote, leaf string, older []int
 		return nil
 	}
 	if err := f.renameFile(ctx, info.FileID, leaf); err != nil {
-		return fmt.Errorf("uploaded new version but couldn't rename it from %q to %q (the old file is already removed): %w", have, leaf, err)
+		return fmt.Errorf("uploaded new version but couldn't rename it from %q to %q (%w): %w", have, leaf, errOldRemoved, err)
 	}
 	return nil
 }

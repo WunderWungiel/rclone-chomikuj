@@ -2,6 +2,7 @@ package chomikuj
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -193,7 +194,9 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 // the new file is renamed to the original name. The old file is only deleted
 // once the new one is completely uploaded. If the server deduplicates
 // instead (answering UploadCompleted for identical content) the old file is
-// found again with the same ID and kept.
+// found again with the same ID and kept. If only the rename fails, the
+// error is returned with o pointing at the new file, which then keeps the
+// server's name.
 func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
 	leaf, dirID, err := o.fs.dirCache.FindPath(ctx, o.remote, true)
 	if err != nil {
@@ -206,11 +209,13 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if info.FileID != o.id && !slices.Contains(older, o.id) {
 		older = append(older, o.id)
 	}
-	if err := o.fs.finishReplace(ctx, o.remote, leaf, older, info); err != nil {
-		return err
+	err = o.fs.finishReplace(ctx, o.remote, leaf, older, info)
+	if err == nil || errors.Is(err, errOldRemoved) {
+		// The old file is gone: from now on o is the new one, so that a
+		// retry also removes it if it kept the server's name.
+		*o = *o.fs.newUploadedObject(o.remote, dirID, info)
 	}
-	*o = *o.fs.newUploadedObject(o.remote, dirID, info)
-	return nil
+	return err
 }
 
 // Remove an object

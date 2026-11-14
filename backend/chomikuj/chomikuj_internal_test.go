@@ -1682,6 +1682,36 @@ func TestOverwriteRenameFailureNamesBoth(t *testing.T) {
 	assert.Equal(t, []string{"a(1).bin"}, fakeNames(ft, "0"))
 }
 
+func TestUpdateRenameFailurePointsAtNewFile(t *testing.T) {
+	// The old file is gone once the rename fails: the Object must point
+	// at the new "a(1).bin", so that a retry removes it.
+	ft, f := uploadFixture(t)
+	ctx := context.Background()
+	oldID := ft.addFile("0", "a", "bin", 5)
+	o, err := f.NewObject(ctx, "a.bin")
+	require.NoError(t, err)
+	ft.failFileRename = true
+	data := testData(1000)
+	src := object.NewStaticObjectInfo("a.bin", time.Now(), int64(len(data)), true, nil, nil)
+	err = o.Update(ctx, streamOnly(data), src)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a.bin")
+	assert.Contains(t, err.Error(), "a(1).bin")
+	assert.Equal(t, []int64{oldID}, ft.deletedFiles)
+	require.Len(t, ft.files["0"], 1)
+	newID := ft.files["0"][0].FileID
+	assert.NotEqual(t, oldID, newID)
+	assert.Equal(t, strconv.FormatInt(newID, 10), o.(*Object).ID())
+	assert.Equal(t, int64(len(data)), o.Size())
+	assert.Equal(t, "a.bin", o.Remote())
+
+	// A retry uploads again and deletes the leftover a(1).bin.
+	ft.failFileRename = false
+	require.NoError(t, o.Update(ctx, streamOnly(data), src))
+	assert.Equal(t, []int64{oldID, newID}, ft.deletedFiles)
+	assert.Equal(t, []string{"a.bin"}, fakeNames(ft, "0"))
+}
+
 // fakeNames returns the display names of the files in folder.
 func fakeNames(ft *fakeTree, folder string) []string {
 	ft.mu.Lock()
