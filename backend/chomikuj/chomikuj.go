@@ -412,7 +412,8 @@ func (f *Fs) PutStream(ctx context.Context, in io.Reader, src fs.ObjectInfo, opt
 }
 
 // NewObject finds the Object at remote, with its exact size whatever
-// exact_size says (or -1 if the file is unavailable, see fetchSize). If it can't be found it returns the error
+// exact_size says (or -1 if the file is unavailable or its size can't be
+// read, see fetchSize). If it can't be found it returns the error
 // fs.ErrorObjectNotFound, or fs.ErrorIsDir if remote is a directory.
 func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	info, parentID, err := f.findFile(ctx, remote)
