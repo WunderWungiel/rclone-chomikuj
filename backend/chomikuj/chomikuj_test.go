@@ -2,9 +2,13 @@
 package chomikuj_test
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/rclone/rclone/fs/config"
+	"github.com/rclone/rclone/fs/config/configfile"
 	"github.com/rclone/rclone/fstest"
 	"github.com/rclone/rclone/fstest/fstests"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj"
@@ -25,6 +29,15 @@ func TestIntegration(t *testing.T) {
 	}
 	// The suite needs exact sizes from listings.
 	remote, _, _ := strings.Cut(*fstest.RemoteName, ":")
+	// fstests logs and passes when the remote isn't configured, which
+	// looks like success; fail instead.
+	if env := os.Getenv("RCLONE_CONFIG"); env != "" {
+		_ = config.SetConfigPath(env)
+	}
+	configfile.Install()
+	if !slices.Contains(config.FileSections(), remote) {
+		t.Fatalf("remote %q is not in the rclone config file %q: create it with rclone config (see docs/chomikuj.md)", remote, config.GetConfigPath())
+	}
 	fstests.Run(t, &fstests.Opt{
 		RemoteName: "TestChomikuj:",
 		NilObject:  (*chomikuj.Object)(nil),
