@@ -80,8 +80,9 @@ are compared case-insensitively.
 ### Renames that change the extension
 
 The server cannot change a file's extension. Server-side `Move` is
-therefore refused when the extension changes, **including a change of case
-only** (`a.TXT` to `a.txt`), and rclone falls back to copy and delete.
+therefore refused when the new extension differs from the one stored on
+the server, **including a change of case only** (`a.TXT` to `a.txt`), and
+rclone falls back to copy and delete.
 Other renames and moves, and directory moves, are server-side.
 
 ### Uploads

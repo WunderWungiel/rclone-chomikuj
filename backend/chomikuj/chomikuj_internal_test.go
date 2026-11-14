@@ -1203,6 +1203,26 @@ func TestMoveChangesExtension(t *testing.T) {
 	assert.Empty(t, ft.created, "no destination dir may be made")
 }
 
+func TestMoveExtensionComparedWithServerName(t *testing.T) {
+	// An object found under a different case keeps the caller's spelling,
+	// but the extension the server can't change is the server's.
+	ft := newFakeTree()
+	ft.addFile("0", "a", "txt", 3)
+	f := mutFs(t, ft, "")
+	ctx := context.Background()
+	o, err := f.NewObject(ctx, "A.TXT")
+	require.NoError(t, err)
+	assert.Equal(t, "A.TXT", o.Remote())
+	_, err = f.Move(ctx, o, "b.TXT")
+	assert.Equal(t, fs.ErrorCantMove, err, "server extension is txt")
+	assert.Empty(t, ft.fileRenames)
+	got, err := f.Move(ctx, o, "b.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "b.txt", got.Remote())
+	require.Len(t, ft.fileRenames, 1)
+	assert.Equal(t, "b", ft.fileRenames[0].FileName)
+}
+
 func TestMoveOtherDir(t *testing.T) {
 	ft := newFakeTree()
 	d1 := ft.addFolder("0", "d1")

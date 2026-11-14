@@ -510,19 +510,18 @@ func (f *Fs) renameFolder(ctx context.Context, id, newLeaf string) error {
 	return nil
 }
 
-// Move src to this remote using server-side move operations. If the name
-// changes its extension (even only its case) it returns fs.ErrorCantMove, since the API can't
-// change extensions, and rclone falls back to copy and delete.
+// Move src to this remote using server-side move operations. The API
+// can't change extensions, so if the new name's extension differs from the
+// one the server keeps for the file (even only in case) it returns
+// fs.ErrorCantMove and rclone falls back to copy and delete.
 func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
 	srcObj, ok := src.(*Object)
 	if !ok || srcObj.fs.opt.Username != f.opt.Username {
 		return nil, fs.ErrorCantMove
 	}
 	oldLeaf := path.Base(srcObj.remote)
-	newLeaf := path.Base(remote)
-	_, oldExt := splitExt(oldLeaf)
-	_, newExt := splitExt(newLeaf)
-	if oldExt != newExt {
+	_, newExt := splitExt(path.Base(remote))
+	if newExt != srcObj.ext {
 		return nil, fs.ErrorCantMove
 	}
 	leaf, dstDirID, err := f.dirCache.FindPath(ctx, remote, true)

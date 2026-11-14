@@ -41,6 +41,20 @@ type Object struct {
 	parentID string
 	size     int64
 	modTime  time.Time
+	ext      string // the extension the server keeps for the file (see serverExt)
+}
+
+// serverExt returns the extension of the file info as the server keeps it,
+// in standard form: from FileType, which a rename can't change, or if there
+// is none from FileName. It may differ from the extension of the remote,
+// for example when the object was looked up under another case.
+func (f *Fs) serverExt(info *api.File) string {
+	name := info.FileName
+	if info.FileType != "" {
+		name += "." + info.FileType
+	}
+	_, ext := splitExt(f.opt.Enc.ToStandardName(name))
+	return ext
 }
 
 // newObjectFromListing makes an Object from a listing entry.
@@ -51,6 +65,7 @@ func (f *Fs) newObjectFromListing(remote, parentID string, info *api.File) *Obje
 		id:       info.FileID,
 		parentID: parentID,
 		size:     info.Size,
+		ext:      f.serverExt(info),
 		// The API exposes no modification time (see Fs.Precision), so
 		// like other backends without one (e.g. fichier) report the
 		// time the object was read: the value is fixed for the Object.
