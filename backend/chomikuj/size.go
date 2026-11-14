@@ -76,9 +76,10 @@ func (o *Object) fetchSize(ctx context.Context) error {
 // sizeFromURL GETs the first byte of the file at url and reads the total
 // size from the Content-Range of the answer ("bytes 0-0/<total>"). An
 // empty file has no first byte: a 416 with "Content-Range: bytes */0", or
-// a 200 with "Content-Length: 0", means size 0. Any other answer from the
-// file host that gives no size is an error wrapping errSizeUnknown. HEAD
-// can't be used: the file host answers it 404.
+// a 200 with "Content-Length: 0", means size 0. Any other 2xx or 416
+// answer gives no size: its error wraps errSizeUnknown. Other HTTP errors
+// and network errors are returned as they are. HEAD can't be used: the
+// file host answers it 404.
 func (f *Fs) sizeFromURL(ctx context.Context, url string) (int64, error) {
 	var resp *http.Response
 	err := f.pacer.Call(func() (bool, error) {
