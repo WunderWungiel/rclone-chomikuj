@@ -71,11 +71,13 @@ No hashes are supported (yet), so `rclone check` can only compare sizes.
 
 ### Restricted filename characters
 
-The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,InvalidUtf8,Dot`
+The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,RightPeriod,InvalidUtf8,Dot`
 (the rclone base set plus Windows-reserved characters, backslash, leading
-and trailing spaces and invalid UTF-8). This is **provisional**: it has not
-yet been checked with `rclone test info`, see Development below. Names
-are compared case-insensitively.
+and trailing spaces, a trailing period and invalid UTF-8). The trailing
+period is encoded because the server splits names at the last dot into
+name and extension, so a name ending in `.` would likely not round-trip.
+This is **provisional**: it has not yet been checked with `rclone test
+info`, see Development below. Names are compared case-insensitively.
 
 ### Renames that change the extension
 
@@ -204,7 +206,7 @@ Properties:
 - Config:      encoding
 - Env Var:     RCLONE_CHOMIKUJ_ENCODING
 - Type:        Encoding
-- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,InvalidUtf8,Dot
+- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,LeftSpace,RightSpace,RightPeriod,InvalidUtf8,Dot
 
 #### --chomikuj-root-folder-id
 

@@ -89,7 +89,10 @@ func init() {
 				encoder.EncodeBackSlash |
 				encoder.EncodeInvalidUtf8 |
 				encoder.EncodeLeftSpace |
-				encoder.EncodeRightSpace,
+				encoder.EncodeRightSpace |
+				// Provisional: the server splits the extension at the
+				// last dot, so a trailing dot likely doesn't survive.
+				encoder.EncodeRightPeriod,
 		}, {
 			Name:     "root_folder_id",
 			Help:     "ID of the folder to use as root.\n\nDefaults to \"0\", the account root.",
