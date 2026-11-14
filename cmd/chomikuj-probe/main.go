@@ -348,7 +348,8 @@ func (p *probe) steps(root api.ID) error {
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	oneMiB := make([]byte, 1<<20)
 	rng.Read(oneMiB)
-	if _, err := p.upload("upload-empty", root, "empty.bin", nil); err != nil {
+	r0, err := p.upload("upload-empty", root, "empty.bin", nil)
+	if err != nil {
 		return err
 	}
 	r1, err := p.upload("upload-1mib", root, "one.bin", oneMiB)
@@ -503,6 +504,16 @@ func (p *probe) steps(root api.ID) error {
 	} else {
 		p.note("Download quota: Transfer before %d KiB, after %d KiB, drop %d KiB (a drop of ~2048 means downloads of your own files are charged)", infoB.Transfer, infoA.Transfer, infoB.Transfer-infoA.Transfer)
 	}
+	// The 1-byte ranged GET the backend reads exact sizes from, on the
+	// empty and the 1 MiB file (at most 1 byte of download).
+	for _, c := range []struct {
+		step string
+		id   int64
+	}{{"size-range-empty", r0.FileID}, {"size-range-1mib", one.FileID}} {
+		if err := p.sizeRange(c.step, l, c.id); err != nil {
+			return err
+		}
+	}
 
 	// 5. renames, move
 	fid := one.FileID
@@ -566,6 +577,41 @@ func (p *probe) steps(root api.ID) error {
 		return err
 	}
 	p.note("Unknown 2: request with an invalid Api-Key -> HTTP %d (a real expiry can't be probed quickly; re-run later with a stored key if needed)", st)
+	return nil
+}
+
+// sizeRange GETs "Range: bytes=0-0" of the listed file id, with a fresh
+// download URL, and records the status and headers (not the body).
+func (p *probe) sizeRange(step string, l api.FolderListing, id int64) error {
+	var file *api.File
+	for i, f := range l.Files {
+		if id != 0 && f.FileID == id {
+			file = &l.Files[i]
+			break
+		}
+	}
+	if file == nil {
+		p.note("%s skipped: FileId %d is not listed", step, id)
+		return nil
+	}
+	_, body, err := p.call(step+"-url", "GET", "/files/download", [][2]string{{"fileId", strconv.FormatInt(file.FileID, 10)}}, nil)
+	if err != nil {
+		return err
+	}
+	var dl api.DownloadResponse
+	_ = json.Unmarshal(body, &dl)
+	if dl.FileURL == "" {
+		p.note("%s skipped: download URL missing (Code %d %q)", step, dl.Code, dl.Message)
+		return nil
+	}
+	st, h, rb, err := p.c.RawURL(p.ctx, "GET", dl.FileURL, map[string]string{"Range": "bytes=0-0"}, "", nil)
+	if err != nil {
+		return fmt.Errorf("%s: %w", step, err)
+	}
+	if err := p.save(step, map[string]any{"Range": "bytes=0-0", "note": "body not saved"}, st, h, nil, fmt.Sprintf("body length: %d", len(rb))); err != nil {
+		return err
+	}
+	p.note("Range GET bytes=0-0 of %s.%s (id %d) -> HTTP %d, Content-Range %q, Content-Length %q", file.FileName, file.FileType, file.FileID, st, h.Get("Content-Range"), h.Get("Content-Length"))
 	return nil
 }
 
