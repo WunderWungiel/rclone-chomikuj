@@ -17,18 +17,24 @@ Paths may be as deep as required, e.g. `remote:directory/subdirectory`.
 ## Status
 
 The backend talks to the unofficial mobile API
-(`mobile.chomikuj.pl/api/v3`). It was written without a live account to
-test against, so several behaviours are **not verified** against the real
-service:
+(`mobile.chomikuj.pl/api/v3`). Its behaviour was measured against the real
+service with the probe. What is known:
 
-1. The exact fields of a file listing (size, dates, any hash).
-2. Whether the API key expires, and what an expired key returns.
-3. Whether deleting moves files to a trash or removes them permanently.
-4. Whether duplicate names in one folder are allowed, and what a same-name
-   upload does.
-5. Whether zero-byte uploads work.
-6. Whether downloading your own files counts against the transfer quota.
-7. The maximum file size.
+- A file listing has a size in KiB, rounded down, and no dates and no
+  hash. The exact size in bytes is only available from a ranged download.
+- Deletes are permanent: there is no trash. Deleting a folder deletes its
+  contents.
+- Several files with the same name can exist in one folder: a same-name
+  upload is never deduplicated, the server renames it (`one`, `one(1)`,
+  `one(2)`, ...).
+- A name ending in a period loses the period on the server (`dot.` becomes
+  `dot`).
+- An invalid API key answers `401`; the backend logs in again.
+- There is no up-front file size limit (an upload of 4 TiB was accepted).
+
+Not yet known: whether downloading your own files counts against the
+transfer quota. A 10-byte download did not change the figure, but it is
+only shown in KiB, so the result is inconclusive.
 
 If you have a throwaway account you can help by running the probe, which
 records raw API responses:
@@ -63,11 +69,30 @@ rclone copy /home/source remote:backup --transfers 2 --checkers 4
 
 ### Modification times and hashes
 
-Modification times are **not supported**. `ModTime` returns the time the
-object was listed, so sync compares **size only**. `--update`,
-`--min-age` and `--max-age` therefore do not work meaningfully.
+Modification times are **not supported**: the API gives no dates.
+`ModTime` returns the time the object was listed, so `--update`,
+`--min-age` and `--max-age` do not work meaningfully.
 
-No hashes are supported (yet), so `rclone check` can only compare sizes.
+No hashes are supported: the API gives none.
+
+### Sizes
+
+A listing only gives sizes in KiB, rounded down, so by default listed
+files have an **unknown size (-1)**. Since there are no modification times
+or hashes either, `rclone sync` and `rclone check` then have nothing to
+compare for a file that exists on both sides: it is treated as unchanged
+even if its content changed. Only new and missing files are noticed.
+
+Set `--chomikuj-exact-size` (or `exact_size = true` in the config) to
+fetch the exact size of every listed file. This costs two extra small
+requests per listed file (a download URL and a 1-byte ranged GET), so
+listing large folders is slower. It is recommended for `sync` and `check`,
+which then compare sizes. The integration tests run with it on.
+
+Looking up a single file by path always fetches the exact size, and so does an object
+returned from an upload. A file that the service reports as unavailable for
+download (codes 604/605) gets size -1, with a log line, instead of
+failing the listing.
 
 ### Restricted filename characters
 
@@ -75,9 +100,10 @@ The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,B
 (the rclone base set plus Windows-reserved characters, backslash, leading
 and trailing spaces, a trailing period and invalid UTF-8). The trailing
 period is encoded because the server splits names at the last dot into
-name and extension, so a name ending in `.` would likely not round-trip.
-This is **provisional**: it has not yet been checked with `rclone test
-info`, see Development below. Names are compared case-insensitively.
+name and extension and strips a trailing period (`dot.` is stored as
+`dot`), so without the encoding such a name would not round-trip. This was
+confirmed on the real service. The rest of the default set has not yet been
+checked with `rclone test info`, see Development below. Names are compared case-insensitively.
 
 ### Renames that change the extension
 
@@ -97,13 +123,17 @@ in the system temp directory first. Make sure there is space for it.
 For `rclone mount` use `--vfs-cache-mode writes` (or `full`).
 
 Uploading a name that already exists, or updating an object, replaces it
-by uploading the new file and then deleting the old one, so for a moment
-both exist.
+in three steps: the new content is uploaded (the server names it
+`name(1).ext`), the old file is deleted, and the new file is renamed back
+to the original name. The old file is only deleted once the new one is
+completely uploaded, so for a moment both exist. If rclone is interrupted
+between the delete and the rename, a `name(1).ext` file is left behind
+holding the new content. If the rename fails, the error names both names.
 
 ### Deletes
 
-Whether deleted files go to a trash on the service is **unverified**;
-assume they are gone permanently.
+Deletes are **permanent**: the service has no trash. Deleting a folder
+deletes its contents.
 
 ### Custom root folder
 
@@ -117,7 +147,8 @@ otherwise.
 
 ### Transfer quota and Cloudflare
 
-Downloads may consume your transfer quota. Use modest parallelism, for
+It is not yet known whether downloading your own files consumes your
+transfer quota; assume it may. Use modest parallelism, for
 example `--transfers 2 --checkers 4`.
 
 If requests fail with `blocked by Cloudflare challenge`, Cloudflare is
@@ -135,7 +166,8 @@ retry this. Try a different network or a different `user_agent`.
 - `rclone about` is not supported yet.
 - Only your own chomiks are accessible. Browsing other users' chomiks is
   planned for a later phase.
-- No modification times, no hashes (see above).
+- No modification times, no hashes, and unknown listed sizes unless
+  `--chomikuj-exact-size` is set (see above).
 
 ## Options
 
@@ -220,6 +252,25 @@ Properties:
 - Env Var:     RCLONE_CHOMIKUJ_ROOT_FOLDER_ID
 - Type:        string
 - Default:     "0"
+
+#### --chomikuj-exact-size
+
+Fetch the exact size of each listed file.
+
+Listings only give file sizes rounded down to KiB, so by default listed
+files have an unknown size (-1), and sync can't tell that a file which
+kept its name has changed. With this set each listed file costs two
+extra small requests (a download URL and a 1-byte ranged GET) to find
+its exact size.
+
+Looking up a single file always fetches its exact size.
+
+Properties:
+
+- Config:      exact_size
+- Env Var:     RCLONE_CHOMIKUJ_EXACT_SIZE
+- Type:        bool
+- Default:     false
 
 #### --chomikuj-description
 

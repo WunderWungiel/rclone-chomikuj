@@ -47,14 +47,16 @@ Signature test vectors (computed from the reference algorithm; pin them in tests
 ### Protocol: SOAP `box.chomikuj.pl/services/ChomikBoxService.svc` (secondary, not in v1)
 Legacy ChomikBox API (MD5 password hash `Auth`, `Download` with `agreementInfo`/transfer cost). Both references use it only for downloading **other users'** files that the mobile API hides. Out of scope for v1; see Phase 2.
 
-### Unknowns that Task 3 must settle against a real account
-1. Exact `Files[]` fields: size (`Size`?), dates (`CreationDate`? `ModificationDate`?), and any hash (CRC32 would map to rclone `hash.CRC32`).
-2. Does the API key expire, and what does an expired one return (assumed `401` without `Code` 2/12)?
-3. Does `files/delete` move to a trash folder or delete permanently?
-4. Are duplicate file names in one folder allowed? Does upload with the same name and the same CRC32 return `UploadCompleted` (dedup) or create a copy?
-5. Does a zero-byte upload work?
-6. Is downloading your **own** files charged against transfer quota?
-7. Is the max file size documented or discoverable (error on partialUpload)?
+### Measured on the real API (the former unknowns, settled by the probe)
+1. **Listing fields:** `Size` is in KiB, rounded down (a 1048576-byte file lists `1024`; 1000 and 12 bytes list `0`). No dates, no hash. The exact byte size comes only from a ranged download: `files/download` gives `FileUrl`, and `GET <FileUrl>` with `Range: bytes=10-19` answers `206` with `Content-Range: bytes 10-19/1048576`. `HEAD <FileUrl>` answers `404`.
+2. **API key / errors:** an invalid Api-Key answers `401` `{"Message":"Unauthorized","Code":0}`; the backend logs in again on it. (Whether a key expires by itself was not measured.)
+3. **Delete is permanent:** no trash folder appears. Deleting a folder deletes its contents.
+4. **Duplicate names:** same-name uploads are renamed by the server, never deduplicated, even with identical content (`one`, `one(1)`, `one(2)`, all `FileType "bin"`). `files/changeName` sets `FileName` literally and keeps `FileType`. A trailing period is stripped (`dot.` lists as `FileName "dot"`, `FileType ""`).
+5. **Upload answer:** the final chunk answers `200` `{"IsSuccess":true,"FileId":<id>}`; earlier chunks answer `206` with an empty body.
+6. **Download quota:** `account/transfer` did not change after a 10-byte download; inconclusive (KiB resolution), so still unknown whether own downloads cost quota.
+7. **Maximum file size:** `partialUpload` accepted `Size` = 4 TiB, so there is no up-front limit.
+
+Zero-byte uploads were not part of the probe's measured facts.
 
 ## Global Constraints
 
