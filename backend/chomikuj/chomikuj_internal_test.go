@@ -1106,10 +1106,16 @@ func TestRmdirEmpty(t *testing.T) {
 }
 
 func TestRmdirAccountRoot(t *testing.T) {
+	// The account root can't be deleted: Rmdir succeeds when it is empty
+	// (so "rclone purge remote:" can finish) and is refused otherwise.
 	ft := newFakeTree()
 	f := mutFs(t, ft, "")
-	assert.Error(t, f.Rmdir(context.Background(), ""))
+	ctx := context.Background()
+	assert.NoError(t, f.Rmdir(ctx, ""))
+	ft.addFile("0", "a", "txt", 1)
+	assert.Equal(t, fs.ErrorDirectoryNotEmpty, f.Rmdir(ctx, ""))
 	assert.Empty(t, ft.deletedFolders)
+	assert.Empty(t, ft.deletedFiles)
 }
 
 func TestPurgeDeletesFolder(t *testing.T) {

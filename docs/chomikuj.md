@@ -107,8 +107,10 @@ assume they are gone permanently.
 `root_folder_id` selects a folder to act as the remote root. Only the
 account root (`0`) is protected: with a custom `root_folder_id`,
 `rclone purge remote:` **deletes that folder**, as does `rclone rmdir remote:`
-if it is empty. For the account root `purge` deletes the contents file by
-file instead, and `rmdir` refuses.
+if it is empty. The account root itself is never deleted: `purge` deletes
+its contents file by file instead, and `rmdir` succeeds without doing
+anything if the root is empty and fails with "directory not empty"
+otherwise.
 
 ### Transfer quota and Cloudflare
 

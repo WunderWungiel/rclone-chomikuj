@@ -3,7 +3,6 @@ package chomikuj
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -256,14 +255,14 @@ func (f *Fs) Mkdir(ctx context.Context, dir string) error {
 	return err
 }
 
-// Rmdir removes the directory, which must be empty.
+// Rmdir removes the directory, which must be empty. The account root
+// can't be removed: for it Rmdir only checks that it is empty, so that
+// "rclone purge remote:" (which empties it file by file, see Purge) ends
+// without an error.
 func (f *Fs) Rmdir(ctx context.Context, dir string) error {
 	dirID, err := f.dirCache.FindDir(ctx, dir, false)
 	if err != nil {
 		return err
-	}
-	if dirID == accountRootID {
-		return errors.New("can't remove the account root")
 	}
 	empty := true
 	err = f.listAll(ctx, dirID, func(item listItem) bool {
@@ -275,6 +274,9 @@ func (f *Fs) Rmdir(ctx context.Context, dir string) error {
 	}
 	if !empty {
 		return fs.ErrorDirectoryNotEmpty
+	}
+	if dirID == accountRootID {
+		return nil
 	}
 	return f.deleteFolder(ctx, dir, dirID)
 }
