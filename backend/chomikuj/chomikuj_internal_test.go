@@ -1445,3 +1445,37 @@ func TestObjectMetadata(t *testing.T) {
 	var nilObj *Object
 	assert.Equal(t, "<nil>", nilObj.String())
 }
+
+func TestProbeClientUploadChunk(t *testing.T) {
+	// The probe sends chunks with the backend's own code; error statuses
+	// come back as a status, not an error, so they can be recorded.
+	statuses := []int{200, 410}
+	var gotName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		assert.NoError(t, err)
+		part, err := multipart.NewReader(r.Body, params["boundary"]).NextPart()
+		if assert.NoError(t, err) {
+			gotName = part.FileName()
+		}
+		w.WriteHeader(statuses[0])
+		if statuses[0] == 200 {
+			_, _ = w.Write([]byte(`{"FileId":7}`))
+		} else {
+			_, _ = w.Write([]byte(`{"Code":0,"Message":"expired"}`))
+		}
+		statuses = statuses[1:]
+	}))
+	t.Cleanup(srv.Close)
+	p := &ProbeClient{f: newTestFs(t, srv.URL)}
+	ctx := context.Background()
+	status, body, err := p.UploadChunk(ctx, srv.URL+"/up", "a:b.bin", 0, []byte("x"))
+	require.NoError(t, err)
+	assert.Equal(t, 200, status)
+	assert.JSONEq(t, `{"FileId":7}`, string(body))
+	assert.Equal(t, "a_b.bin", gotName)
+	status, body, err = p.UploadChunk(ctx, srv.URL+"/up", "a.bin", 0, []byte("x"))
+	require.NoError(t, err)
+	assert.Equal(t, 410, status)
+	assert.Equal(t, "expired", string(body))
+}

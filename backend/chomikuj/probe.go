@@ -3,6 +3,7 @@ package chomikuj
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,3 +93,19 @@ func (p *ProbeClient) SetAPIKey(key string) {
 	defer p.f.mu.Unlock()
 	p.f.apiKey = key
 }
+
+// UploadChunk sends one upload chunk exactly as the backend does (see
+// Fs.uploadChunk), so a probe that succeeds with it validates the
+// backend's chunk format. A non-2xx answer comes back as its status and
+// error message rather than as an error.
+func (p *ProbeClient) UploadChunk(ctx context.Context, url, name string, offset int64, chunk []byte) (status int, body []byte, err error) {
+	status, body, err = p.f.uploadChunk(ctx, url, name, offset, chunk)
+	var apiErr *api.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Status, []byte(apiErr.Message), nil
+	}
+	return status, body, err
+}
+
+// ChunkSize is the backend's default upload chunk size.
+const ChunkSize = int64(defaultChunkSize)
