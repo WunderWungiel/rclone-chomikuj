@@ -75,6 +75,17 @@ func realMain(login, pass string) error {
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		return err
 	}
+	// Remove the previous run's records (only *.json directly in outDir) so
+	// runs don't mix.
+	old, err := filepath.Glob(filepath.Join(outDir, "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, name := range old {
+		if err := os.Remove(name); err != nil {
+			return fmt.Errorf("couldn't remove old record: %w", err)
+		}
+	}
 	ctx := context.Background()
 	c, err := chomikuj.NewProbeClient(ctx, login, pass)
 	if err != nil {
@@ -344,6 +355,12 @@ func (p *probe) steps(root api.ID) error {
 	if err != nil {
 		return err
 	}
+	twoMiB := make([]byte, 2<<20)
+	rng.Read(twoMiB)
+	r3, err := p.upload("upload-2mib", root, "two.bin", twoMiB)
+	if err != nil {
+		return err
+	}
 	r2, err := p.upload("upload-1mib-dup", root, "one.bin", oneMiB)
 	if err != nil {
 		return err
@@ -408,10 +425,18 @@ func (p *probe) steps(root api.ID) error {
 		p.note("cannot continue file steps: the 1 MiB one.bin (FileId %d) is not listed", r1.FileID)
 		return nil
 	}
+	var two *api.File
+	for i, f := range l.Files {
+		if r3.FileID != 0 && f.FileID == r3.FileID {
+			two = &l.Files[i]
+			break
+		}
+	}
 	p.note("Size unit: %d-byte file lists with Size %d (1024 means KiB)", len(oneMiB), one.Size)
 
 	// 4. download (Unknowns 6) with before/after transfer info
-	if _, _, err := p.call("transfer-before-download", "GET", "/account/transfer", nil, nil); err != nil {
+	_, tbBody, err := p.call("transfer-before-download", "GET", "/account/transfer", nil, nil)
+	if err != nil {
 		return err
 	}
 	_, dbody, err := p.call("download-url", "GET", "/files/download", [][2]string{{"fileId", strconv.FormatInt(one.FileID, 10)}}, nil)
@@ -442,10 +467,42 @@ func (p *probe) steps(root api.ID) error {
 	} else {
 		p.note("download URL missing (Code %d %q)", dl.Code, dl.Message)
 	}
-	if _, _, err := p.call("transfer-after-download", "GET", "/account/transfer", nil, nil); err != nil {
+	// Download the whole 2 MiB file (the quota is 50 MB, so only once).
+	if two == nil {
+		p.note("full download skipped: the 2 MiB two.bin (FileId %d) is not listed", r3.FileID)
+	} else {
+		_, d2body, err := p.call("download-url-2mib", "GET", "/files/download", [][2]string{{"fileId", strconv.FormatInt(two.FileID, 10)}}, nil)
+		if err != nil {
+			return err
+		}
+		var dl2 api.DownloadResponse
+		_ = json.Unmarshal(d2body, &dl2)
+		if dl2.FileURL == "" {
+			p.note("full download skipped: download URL missing (Code %d %q)", dl2.Code, dl2.Message)
+		} else {
+			st, h, fb, err := p.c.RawURL(p.ctx, "GET", dl2.FileURL, nil, "", nil)
+			if err != nil {
+				return fmt.Errorf("download-full: %w", err)
+			}
+			match := bytes.Equal(fb, twoMiB)
+			// The body itself is not saved: only status, headers, length and match.
+			if err := p.save("download-full", map[string]any{"method": "GET", "note": "body not saved"}, st, h, nil, fmt.Sprintf("body length: %d, bytes match: %v", len(fb), match)); err != nil {
+				return err
+			}
+			p.note("Full GET of the 2 MiB file -> HTTP %d, %d bytes (want %d), content correct: %v", st, len(fb), len(twoMiB), match)
+		}
+	}
+	_, taBody, err := p.call("transfer-after-download", "GET", "/account/transfer", nil, nil)
+	if err != nil {
 		return err
 	}
-	p.note("Unknown 6: compare transfer-before-download and transfer-after-download raw files for a change")
+	var infoB, infoA api.TransferInfo
+	errB, errA := json.Unmarshal(tbBody, &infoB), json.Unmarshal(taBody, &infoA)
+	if errB != nil || errA != nil {
+		p.note("Download quota: could not decode account/transfer (before: %v, after: %v)", errB, errA)
+	} else {
+		p.note("Download quota: Transfer before %d KiB, after %d KiB, drop %d KiB (a drop of ~2048 means downloads of your own files are charged)", infoB.Transfer, infoA.Transfer, infoB.Transfer-infoA.Transfer)
+	}
 
 	// 5. renames, move
 	fid := one.FileID
