@@ -691,6 +691,9 @@ func TestUploadChunkRequest(t *testing.T) {
 		gotField, gotName, gotDisp = part.FormName(), part.FileName(), part.Header.Get("Content-Disposition")
 		gotData, _ = io.ReadAll(part)
 		w.WriteHeader(statuses[0])
+		if statuses[0] == 200 {
+			_, _ = w.Write([]byte(`{"FileId":123}`))
+		}
 		statuses = statuses[1:]
 	}))
 	t.Cleanup(srv.Close)
@@ -698,7 +701,7 @@ func TestUploadChunkRequest(t *testing.T) {
 	ctx := context.Background()
 
 	statuses = []int{206}
-	status, err := f.uploadChunk(ctx, srv.URL+"/up", "a?b*c:d<e>f/g\"h\\i\x01j.txt", 10, []byte("hello"))
+	status, _, err := f.uploadChunk(ctx, srv.URL+"/up", "a?b*c:d<e>f/g\"h\\i\x01j.txt", 10, []byte("hello"))
 	require.NoError(t, err)
 	assert.Equal(t, 206, status)
 	assert.Equal(t, "10-15", gotRange)
@@ -713,14 +716,15 @@ func TestUploadChunkRequest(t *testing.T) {
 	// re-querying partialUpload
 	calls = 0
 	statuses = []int{503, 200}
-	status, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	status, body, err := f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Equal(t, 2, calls)
+	assert.JSONEq(t, `{"FileId":123}`, string(body), "the final chunk's answer is returned")
 
 	calls = 0
 	statuses = []int{408}
-	_, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	_, _, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
 	var apiErr *api.Error
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 408, apiErr.Status)
@@ -728,7 +732,7 @@ func TestUploadChunkRequest(t *testing.T) {
 
 	calls = 0
 	statuses = []int{500}
-	_, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
+	_, _, err = f.uploadChunk(ctx, srv.URL+"/up", "x", 0, []byte("x"))
 	require.Error(t, err)
 	assert.Equal(t, 1, calls)
 }

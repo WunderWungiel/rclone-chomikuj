@@ -3,6 +3,7 @@ package chomikuj
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -51,25 +52,23 @@ func multipartFilename(name string) string {
 }
 
 // uploadChunk POSTs chunk, which starts at offset, to the upload url as the
-// file name. It returns the HTTP status for a 2xx answer; other statuses
-// come back as an *api.Error.
+// file name. It returns the HTTP status and body of a 2xx answer; other
+// statuses come back as an *api.Error.
 //
 // The upload host gets a plain multipart POST like the official client
 // sends: no Api-Key or Token. Only statuses where the server can't have
 // taken the chunk (429, 502-504) are retried here at the same offset. 408
 // and network errors (after which the server may hold part of the chunk)
 // are left to the caller to re-query partialUpload for the offset.
-func (f *Fs) uploadChunk(ctx context.Context, url, name string, offset int64, chunk []byte) (status int, err error) {
+func (f *Fs) uploadChunk(ctx context.Context, url, name string, offset int64, chunk []byte) (status int, body []byte, err error) {
 	boundary := multipart.NewWriter(nil).Boundary()
 	head := []byte("--" + boundary + "\r\n" +
 		`Content-Disposition: form-data; name="files[]";filename="` + multipartFilename(name) + "\"\r\n" +
 		"\r\n")
 	tail := []byte("\r\n--" + boundary + "--\r\n")
 	length := int64(len(head) + len(chunk) + len(tail))
-	var resp *http.Response
 	err = f.pacer.Call(func() (bool, error) {
-		var err error
-		resp, err = f.srv.Call(ctx, &rest.Opts{
+		resp, err := f.srv.Call(ctx, &rest.Opts{
 			Method:        "POST",
 			RootURL:       url,
 			Body:          io.MultiReader(bytes.NewReader(head), bytes.NewReader(chunk), bytes.NewReader(tail)),
@@ -79,14 +78,35 @@ func (f *Fs) uploadChunk(ctx context.Context, url, name string, offset int64, ch
 				"File-Range": fmt.Sprintf("%d-%d", offset, offset+int64(len(chunk))),
 				"ENCTYPE":    "multipart/form-data",
 			},
-			NoResponse: true,
 		})
+		if err == nil {
+			status = resp.StatusCode
+			body, err = io.ReadAll(io.LimitReader(resp.Body, maxChunkAnswer))
+			if cerr := resp.Body.Close(); err == nil {
+				err = cerr
+			}
+		}
 		return shouldRetryChunk(ctx, resp, err)
 	})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return resp.StatusCode, nil
+	return status, body, nil
+}
+
+// maxChunkAnswer caps how much of a chunk POST's answer is read.
+const maxChunkAnswer = 64 * 1024
+
+// logChunkAnswer debug-logs the answer to the final chunk if it names a
+// FileId. Nothing relies on it yet: it shows on real runs whether the
+// listing after an upload could be skipped.
+func (f *Fs) logChunkAnswer(leaf string, body []byte) {
+	var answer struct {
+		FileID any `json:"FileId"`
+	}
+	if json.Unmarshal(body, &answer) == nil && answer.FileID != nil {
+		fs.Debugf(f, "Upload of %q: final chunk answered FileId %v: %s", leaf, answer.FileID, body)
+	}
 }
 
 // chunkRetryCodes are the statuses for which a chunk is re-sent as is.
@@ -215,7 +235,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 		if err != nil {
 			return nil, nil, err
 		}
-		status, err := f.uploadChunk(ctx, state.URL, name, offset, chunk)
+		status, answer, err := f.uploadChunk(ctx, state.URL, name, offset, chunk)
 		if err != nil && ctx.Err() == nil && isChunkTimeout(err) {
 			// Timed out: the server may hold some, all or none of
 			// the chunk, so ask it where to carry on.
@@ -247,6 +267,7 @@ func (f *Fs) upload(ctx context.Context, in io.Reader, leaf, dirID string, size 
 		resyncs = 0
 		switch status {
 		case http.StatusOK:
+			f.logChunkAnswer(leaf, answer)
 			done = true
 		case http.StatusPartialContent:
 			if len(chunk) == 0 {
