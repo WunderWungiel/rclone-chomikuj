@@ -1,4 +1,5 @@
-// Package api contains the request signing and wire types for the Chomikuj mobile API.
+// Package api contains the request signing and wire types for the
+// Chomikuj mobile API.
 package api
 
 import (
