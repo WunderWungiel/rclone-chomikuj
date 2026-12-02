@@ -194,6 +194,67 @@ network or a different `user_agent`.
 - No modification times, no hashes, and unknown listed sizes unless
   `--chomikuj-exact-size` is set (see above).
 
+## Using with restic and Backrest
+
+[restic](https://restic.net) can keep its repository on a chomikuj remote
+through `rclone serve restic`, and [Backrest](https://github.com/garethgeorge/backrest)
+(a web UI that schedules restic) works the same way. This was tested end
+to end with restic 0.20.0 (see [restic-trial.md](restic-trial.md)).
+
+**`--chomikuj-exact-size` is required.** Without it listed files have
+size -1 and `restic prune` fails with `pack size does not match
+calculated size from index`.
+
+restic starts rclone itself, so point it at this build of rclone (not a
+stock one, which has no `chomikuj` backend) and pass the flag:
+
+```console
+restic -r rclone:remote:backups/restic \
+  -o rclone.program=/path/to/this/rclone \
+  -o rclone.args="serve restic --stdio --chomikuj-exact-size" \
+  --pack-size 64 \
+  init
+```
+
+In Backrest, set the repository URI to `rclone:remote:backups/restic` and
+add these entries under the repository's "Flags":
+
+```text
+-o rclone.program=/path/to/this/rclone
+-o rclone.args="serve restic --stdio --chomikuj-exact-size"
+--pack-size 64
+```
+
+The rclone config must be readable by the user (or container) Backrest
+runs as. In the Docker image, mount it at `/root/.config/rclone`, and put
+this rclone binary in the container.
+
+Recommendations:
+
+- **`--pack-size 64`** (MiB) instead of restic's default 16 MiB: 4× fewer
+  packs, so 4× fewer files to list, fewer exact-size fetches and less
+  per-pack upload overhead (each pack costs an existence check, a
+  `partialUpload` and a listing to find the new file). Its effect has not
+  been measured yet.
+- Exact sizes are remembered between runs (`--chomikuj-size-cache`, on by
+  default, kept in rclone's cache directory, e.g. `~/.cache/rclone/kv`).
+  The first `check` or `prune` after a backup only asks for the sizes of
+  new packs. Keep that cache directory persistent (in Docker, the volume
+  behind `XDG_CACHE_HOME`).
+- The trials ran with restic's default 5 connections
+  (`-o rclone.connections=5`).
+- Downloading your own files does not use transfer quota, so
+  `check --read-data-subset=…` and restores are free.
+- Deletes are permanent (no trash): a `forget --prune` can't be undone.
+- Chomikuj folders may be publicly visible. restic encrypts everything,
+  so use a strong repository password.
+
+Expected times, from the 5 GiB trial (default 16 MiB packs, before the
+size cache and parallel size fetches): the first backup ran at 4.4 MiB/s,
+which was the tester's uplink. Upload speed is bounded by your uplink, so
+at that rate a first backup of 300 GB takes about 19 hours. Later backups
+upload only changed data. A restore ran at 6.7 MiB/s.
+
 ## Options
 
 ### Standard options

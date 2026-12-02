@@ -27,6 +27,9 @@ rclone binary (copy it somewhere on your `PATH`, or run `./rclone`).
 For `rclone mount` use `--vfs-cache-mode writes` (or `full`): uploads need
 the size and CRC32 up front.
 
+For restic or Backrest backups see
+[Using with restic and Backrest](docs/chomikuj.md#using-with-restic-and-backrest).
+
 ## Test
 
 ```console
