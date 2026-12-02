@@ -94,7 +94,9 @@ Exact sizes are remembered by FileId between runs (`--chomikuj-size-cache`,
 on by default), in rclone's cache directory. A file's content never
 changes under one FileId, so with the cache `exact_size` costs requests
 only for files not seen before; uploaded files are remembered too. An
-unavailable file's size is not remembered, so it is asked again next time.
+unavailable file's size is not remembered, so it is asked again next time,
+and neither is a size that doesn't fit the KiB of the file's listing entry
+(a remembered one that doesn't fit is fetched again).
 Set `--chomikuj-size-cache=false` to turn this off.
 
 `rclone mount` and `rclone serve` need `--chomikuj-exact-size`: they show
@@ -349,7 +351,9 @@ Properties:
 
 Remember the exact size of each file by its FileId between runs.
 
-A file's content never changes under one FileId, so this is always safe.
+A file's content never changes under one FileId. Sizes are kept per
+account, and a remembered size is only used if it fits the size in KiB
+that the listing gives.
 
 Properties:
 

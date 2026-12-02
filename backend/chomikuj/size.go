@@ -48,8 +48,9 @@ func (f *Fs) downloadURL(ctx context.Context, id int64) (string, error) {
 // it in KiB, so it is read from a 1-byte ranged download (see sizeFromURL).
 // A size in the size cache is returned without a request, and a fetched
 // size is put there.
-func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
-	if size, ok := f.sizeCache.get(ctx, id); ok {
+// kib is the size in KiB of the file's listing entry, or -1 if unknown.
+func (f *Fs) exactSize(ctx context.Context, id, kib int64) (int64, error) {
+	if size, ok := f.sizeCache.get(ctx, id, kib); ok {
 		return size, nil
 	}
 	url, err := f.downloadURL(ctx, id)
@@ -60,7 +61,7 @@ func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("couldn't get size of file %d: %w", id, err)
 	}
-	f.sizeCache.put(ctx, id, size)
+	f.sizeCache.put(ctx, id, size, kib)
 	return size, nil
 }
 
@@ -68,7 +69,7 @@ func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
 // is unavailable, or the answer gives no size, this is logged and the size
 // is left as it is.
 func (o *Object) fetchSize(ctx context.Context) error {
-	size, err := o.fs.exactSize(ctx, o.id)
+	size, err := o.fs.exactSize(ctx, o.id, o.kib)
 	if errors.Is(err, errFileUnavailable) || errors.Is(err, errSizeUnknown) {
 		fs.Logf(o, "couldn't get exact size: %v", err)
 		return nil

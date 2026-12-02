@@ -136,3 +136,64 @@ func TestSizeCacheTwoFs(t *testing.T) {
 	assert.Equal(t, want, listSizes(t, newCacheFs(t, srv, t.Name()+"-other")))
 	assert.Equal(t, before+20, sizeRequests(ft), "another remote starts with an empty cache")
 }
+
+func TestSizeCacheIgnoresContradictedEntry(t *testing.T) {
+	// A cached size that doesn't fit the listed KiB is not used.
+	useTempCacheDir(t)
+	ft := newFakeTree()
+	id := ft.addFile("0", "a", "bin", 5000) // lists as 4 KiB
+	srv := newFakeServer(t, ft.handle(t))
+	f := newCacheFs(t, srv, t.Name())
+	f.sizeCache.put(context.Background(), id, 7, -1)
+
+	assert.Equal(t, map[string]int64{"a.bin": 5000}, listSizes(t, newCacheFs(t, srv, t.Name())))
+	assert.Equal(t, 2, sizeRequests(ft), "the contradicted entry is fetched again")
+}
+
+func TestSizeCacheNotContradictedFetch(t *testing.T) {
+	// A fetched size that doesn't fit the listed KiB is not cached.
+	useTempCacheDir(t)
+	ft := newFakeTree()
+	id := ft.addFile("0", "a", "bin", 5000) // lists as 4 KiB
+	ft.emptyOnce[id] = true
+	srv := newFakeServer(t, ft.handle(t))
+	listSizes(t, newCacheFs(t, srv, t.Name()))
+	before := sizeRequests(ft)
+
+	assert.Equal(t, map[string]int64{"a.bin": 5000}, listSizes(t, newCacheFs(t, srv, t.Name())))
+	assert.Equal(t, before+2, sizeRequests(ft), "the bad answer was not cached")
+}
+
+func TestSizeCacheNoContradictedSeed(t *testing.T) {
+	// An upload whose found file doesn't fit the uploaded size (here the
+	// final chunk answer names another, 5000-byte file) doesn't seed the
+	// cache with the uploaded size for that FileId.
+	useTempCacheDir(t)
+	ft := newFakeTree()
+	ft.startUploadHost(t)
+	other := ft.addFile("0", "other", "bin", 5000) // lists as 4 KiB
+	ft.answerFileID = other
+	srv := newFakeServer(t, ft.handle(t))
+	f := newCacheFs(t, srv, t.Name())
+	data := testData(100)
+	src := object.NewStaticObjectInfo("up.bin", time.Now(), int64(len(data)), true, nil, nil)
+	_, _ = f.Put(context.Background(), streamOnly(data), src)
+
+	got, ok := f.sizeCache.get(context.Background(), other, -1)
+	assert.False(t, ok && got == 100, "cached the uploaded size %d for another file", got)
+}
+
+func TestSizeCachePerAccount(t *testing.T) {
+	// Two accounts under one remote name (e.g. a remote recreated for
+	// another account) don't share sizes: FileIds are per account.
+	useTempCacheDir(t)
+	ftA, ftB := newFakeTree(), newFakeTree()
+	ftA.addFile("0", "a", "bin", 1000)
+	ftB.addFile("0", "a", "bin", 1500) // same FileId, same KiB
+	srvA := newFakeServer(t, ftA.handle(t))
+	srvB := newFakeServer(t, ftB.handle(t))
+	srvB.accountID = 43
+
+	assert.Equal(t, map[string]int64{"a.bin": 1000}, listSizes(t, newCacheFs(t, srvA, t.Name())))
+	assert.Equal(t, map[string]int64{"a.bin": 1500}, listSizes(t, newCacheFs(t, srvB, t.Name())))
+}

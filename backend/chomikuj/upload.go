@@ -342,6 +342,9 @@ func (f *Fs) findUploaded(ctx context.Context, leaf, dirID string, size, fileID 
 	}
 	file := *found
 	file.Size = size
+	// The content under a FileId is final, so its size can be cached now,
+	// if it fits the listing.
+	f.sizeCache.put(ctx, file.FileID, size, found.Size)
 	for _, id := range same {
 		if id < file.FileID {
 			older = append(older, id)

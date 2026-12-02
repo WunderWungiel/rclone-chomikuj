@@ -38,6 +38,8 @@ type fakeServer struct {
 	handle func(w http.ResponseWriter, r *http.Request, body []byte)
 	// lastKey is the Api-Key issued by the latest login.
 	keyN atomic.Int32
+	// accountID is the AccountId logins answer; 0 means 42.
+	accountID int
 }
 
 func newFakeServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body []byte)) *fakeServer {
@@ -55,7 +57,11 @@ func newFakeServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 			assert.Equal(t, "user", req.AccountName)
 			assert.Equal(t, "secret", req.Password)
 			n := fsrv.keyN.Add(1)
-			_, _ = w.Write([]byte(`{"ApiKey":"key` + string('0'+n) + `","AccountId":42,"AccountName":"user"}`))
+			account := fsrv.accountID
+			if account == 0 {
+				account = 42
+			}
+			_, _ = fmt.Fprintf(w, `{"ApiKey":"key%c","AccountId":%d,"AccountName":"user"}`, '0'+n, account)
 			return
 		}
 		fsrv.handle(w, r, body)

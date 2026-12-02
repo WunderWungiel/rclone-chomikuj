@@ -41,6 +41,7 @@ type Object struct {
 	size     int64
 	modTime  time.Time
 	ext      string // the extension the server keeps for the file (see serverExt)
+	kib      int64  // size in KiB of the file's listing entry, -1 if unknown
 }
 
 // serverExt returns the extension of the file info as the server keeps it,
@@ -70,6 +71,7 @@ func (f *Fs) newObject(remote, parentID string, info *api.File, size int64) *Obj
 		// like other backends without one (e.g. fichier) report the
 		// time the object was read: the value is fixed for the Object.
 		modTime: time.Now(),
+		kib:     -1,
 	}
 }
 
@@ -82,7 +84,9 @@ func (f *Fs) newUploadedObject(remote, parentID string, info *api.File) *Object 
 // newListedObject makes an Object from the listing entry info, whose Size
 // is only in KiB: the size is unknown (-1) until fetched (see fetchSizes).
 func (f *Fs) newListedObject(remote, parentID string, info *api.File) *Object {
-	return f.newObject(remote, parentID, info, -1)
+	o := f.newObject(remote, parentID, info, -1)
+	o.kib = info.Size
+	return o
 }
 
 // findFile looks remote up in the listing of its parent folder, returning
@@ -199,7 +203,6 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if err != nil {
 		return err
 	}
-	o.fs.sizeCache.put(ctx, info.FileID, info.Size)
 	if info.FileID != o.id && !slices.Contains(older, o.id) {
 		older = append(older, o.id)
 	}

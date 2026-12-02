@@ -50,6 +50,9 @@ type fakeTree struct {
 	// ignoreRange makes the file host ignore the Range for a file ID: it
 	// answers 200 with the whole body and no Content-Length.
 	ignoreRange map[int64]bool
+	// emptyOnce makes the file host answer the next request for a file ID
+	// with an empty 200, as a misbehaving host might.
+	emptyOnce map[int64]bool
 
 	// uploadHost receives upload chunks at the Url given by partialUpload.
 	uploadHost *httptest.Server
@@ -111,6 +114,7 @@ func newFakeTree() *fakeTree {
 		contents:     map[int64][]byte{},
 		downloadCode: map[int64]int{},
 		ignoreRange:  map[int64]bool{},
+		emptyOnce:    map[int64]bool{},
 		uploads:      map[string]*fakeUpload{},
 		chunkStatus:  map[int]int{},
 
@@ -139,7 +143,14 @@ func (ft *fakeTree) startFileHost(t *testing.T) {
 		id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/dl/"), 10, 64)
 		data, ok := ft.contents[id]
 		ignore := ft.ignoreRange[id]
+		empty := ft.emptyOnce[id]
+		delete(ft.emptyOnce, id)
 		ft.mu.Unlock()
+		if empty {
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if err != nil || !ok {
 			http.NotFound(w, r)
 			return

@@ -119,7 +119,9 @@ Looking up a single file always fetches its exact size.`,
 			Name: "size_cache",
 			Help: `Remember the exact size of each file by its FileId between runs.
 
-A file's content never changes under one FileId, so this is always safe.`,
+A file's content never changes under one FileId. Sizes are kept per
+account, and a remembered size is only used if it fits the size in KiB
+that the listing gives.`,
 			Default:  true,
 			Advanced: true,
 		}, {
@@ -390,7 +392,6 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	if err != nil {
 		return nil, err
 	}
-	f.sizeCache.put(ctx, info.FileID, info.Size)
 	if err := f.finishReplace(ctx, remote, leaf, older, info); err != nil {
 		return nil, err
 	}
@@ -448,7 +449,7 @@ func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := f.newObject(remote, parentID, info, -1)
+	o := f.newListedObject(remote, parentID, info)
 	if err := o.fetchSize(ctx); err != nil {
 		return nil, err
 	}
