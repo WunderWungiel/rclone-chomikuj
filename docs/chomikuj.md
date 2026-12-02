@@ -185,7 +185,10 @@ network or a different `user_agent`.
 
 ### Limitations
 
-- `rclone about` is not supported yet.
+- `rclone about` is not supported, and free space can't be queried: the
+  API's account answers (`account/login`, `account/info`,
+  `account/transfer`) only give the download transfer quota, with no
+  storage total, used or free figure. Watch the account's space yourself.
 - Only your own chomiks are accessible. Browsing other users' chomiks is
   planned for a later phase.
 - No modification times, no hashes, and unknown listed sizes unless
