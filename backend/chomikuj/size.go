@@ -13,6 +13,7 @@ import (
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/lib/rest"
 	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
+	"golang.org/x/sync/errgroup"
 )
 
 // errFileUnavailable is wrapped by the error of downloadURL when the file
@@ -143,4 +144,22 @@ func rangeTotal(cr string) (int64, bool) {
 func unexpectedRangeAnswer(resp *http.Response) error {
 	return fmt.Errorf("%w: unexpected answer to a ranged GET: HTTP %d, Content-Length %d, Content-Range %q",
 		errSizeUnknown, resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Range"))
+}
+
+// fetchSizes sets the size of each of objs with fetchSize, at most
+// --checkers at a time. It returns the first error; then, or when ctx is
+// cancelled, no further fetch is started.
+func (f *Fs) fetchSizes(ctx context.Context, objs []*Object) error {
+	g, gCtx := errgroup.WithContext(ctx)
+	g.SetLimit(max(fs.GetConfig(ctx).Checkers, 1))
+	for _, o := range objs {
+		if gCtx.Err() != nil {
+			break
+		}
+		g.Go(func() error { return o.fetchSize(gCtx) })
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }

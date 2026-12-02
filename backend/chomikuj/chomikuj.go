@@ -457,13 +457,18 @@ func (f *Fs) List(ctx context.Context, dir string) (entries fs.DirEntries, err e
 	if err != nil {
 		return nil, err
 	}
-	// Any size fetches (see newListedObject) come after the listing.
+	// Any size fetches (see fetchSizes) come after the listing.
+	objs := make([]*Object, 0, len(files))
 	for _, info := range files {
 		remote := path.Join(dir, f.opt.Enc.ToStandardName(fileDisplayName(info)))
-		o, err := f.newListedObject(ctx, remote, dirID, info)
-		if err != nil {
+		objs = append(objs, f.newListedObject(remote, dirID, info))
+	}
+	if f.opt.ExactSize {
+		if err := f.fetchSizes(ctx, objs); err != nil {
 			return nil, err
 		}
+	}
+	for _, o := range objs {
 		entries = append(entries, o)
 	}
 	return entries, nil

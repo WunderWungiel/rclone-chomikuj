@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"mime"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1890,4 +1892,88 @@ func TestProbeClientUploadChunk(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 410, status)
 	assert.Equal(t, "expired", string(body))
+}
+
+// TestListExactSizeParallel checks List fetches sizes --checkers at a time:
+// each files/download call waits until 4 are in flight at once.
+func TestListExactSizeParallel(t *testing.T) {
+	ft := newFakeTree()
+	want := map[string]int64{}
+	for i := range 20 {
+		name := fmt.Sprintf("f%02d", i)
+		ft.addFile("0", name, "bin", int64(1000+i))
+		want[name+".bin"] = int64(1000 + i)
+	}
+	var mu sync.Mutex
+	inFlight, timedOut := 0, false
+	reached := make(chan struct{})
+	handle := ft.handle(t)
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.Path == "/api/v3/files/download" {
+			mu.Lock()
+			inFlight++
+			if inFlight == 4 {
+				close(reached)
+			}
+			gaveUp := timedOut // once timed out, don't wait again
+			mu.Unlock()
+			if !gaveUp {
+				select {
+				case <-reached:
+				case <-time.After(time.Second):
+					mu.Lock()
+					timedOut = true
+					mu.Unlock()
+				}
+			}
+			defer func() { mu.Lock(); inFlight--; mu.Unlock() }()
+		}
+		handle(w, r, body)
+	})
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	f.(*Fs).opt.ExactSize = true
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.Checkers = 4
+
+	entries, err := f.List(ctx, "")
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, e := range entries {
+		got[e.Remote()] = e.Size()
+	}
+	assert.Equal(t, want, got)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.False(t, timedOut, "4 size fetches were never in flight at once")
+}
+
+// TestListExactSizeCancel checks a listing cancelled during its size
+// fetches returns the context error and makes no size request after.
+func TestListExactSizeCancel(t *testing.T) {
+	ft := newFakeTree()
+	for i := range 20 {
+		ft.addFile("0", fmt.Sprintf("f%02d", i), "bin", 1000)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var sizeRequests atomic.Int32
+	handle := ft.handle(t)
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.Path == "/api/v3/files/download" && sizeRequests.Add(1) == 1 {
+			cancel()
+		}
+		handle(w, r, body)
+	})
+	f, err := testNewFs(t, srv, "")
+	require.NoError(t, err)
+	f.(*Fs).opt.ExactSize = true
+	ctx, ci := fs.AddConfig(ctx)
+	ci.Checkers = 4
+
+	_, err = f.List(ctx, "")
+	assert.ErrorIs(t, err, context.Canceled)
+	n := sizeRequests.Load()
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, n, sizeRequests.Load(), "size requests after List returned")
 }
