@@ -196,13 +196,17 @@ func TestCallNoReloginOnPasswordRequired(t *testing.T) {
 	assert.EqualValues(t, 1, srv.logins.Load())
 }
 
-func TestCloudflareNotRetried(t *testing.T) {
+// fastCloudflareBackoff makes Cloudflare retries wait 1 ms for the test.
+func fastCloudflareBackoff(t *testing.T) {
+	old := cloudflareBackoff
+	cloudflareBackoff = time.Millisecond
+	t.Cleanup(func() { cloudflareBackoff = old })
+}
+
+func TestCloudflareDetected(t *testing.T) {
+	fastCloudflareBackoff(t)
 	for name, serve := range map[string]func(w http.ResponseWriter){
-		"html": func(w http.ResponseWriter) {
-			w.Header().Set("Content-Type", "text/html")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>`))
-		},
+		"html": writeCloudflare,
 		"header": func(w http.ResponseWriter) {
 			w.Header().Set("cf-mitigated", "challenge")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -211,16 +215,72 @@ func TestCloudflareNotRetried(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) { serve(w) })
-			f := newTestFs(t, srv.URL)
+			ctx, ci := fs.AddConfig(context.Background())
+			ci.LowLevelRetries = 2
+			f := newClientFs(ctx, &Options{Username: "user", Password: obscure.MustObscure("secret"), UserAgent: "android/3.8.4 (test)"}, srv.URL)
 			// pre-login so request count is only the call
 			require.NoError(t, f.login(context.Background()))
 			before := srv.requests.Load()
 			_, err := f.call(context.Background(), "GET", "/api/v3/account/info", nil, nil, nil)
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, api.ErrCloudflare), "got %v", err)
-			assert.EqualValues(t, 1, srv.requests.Load()-before)
+			assert.EqualValues(t, 2, srv.requests.Load()-before, "tried --low-level-retries times")
 		})
 	}
+}
+
+// cloudflareListFixture answers the first challenges listing calls with a
+// Cloudflare challenge (all of them if challenges < 0), and counts them.
+func cloudflareListFixture(t *testing.T, ctx context.Context, challenges int32) (*Fs, *atomic.Int32) {
+	fastCloudflareBackoff(t)
+	ft := newFakeTree()
+	ft.addFile("0", "a", "bin", 10)
+	handle := ft.handle(t)
+	var calls atomic.Int32
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.Path == "/api/v3/folders" {
+			if n := calls.Add(1); challenges < 0 || n <= challenges {
+				writeCloudflare(w)
+				return
+			}
+		}
+		handle(w, r, body)
+	})
+	opt := &Options{Username: "user", Password: obscure.MustObscure("secret"), UserAgent: "android/3.8.4 (test)", RootFolderID: "0", Enc: defaultEncoding}
+	f, err := newFs(ctx, "test", "", opt, srv.URL)
+	require.NoError(t, err)
+	return f.(*Fs), &calls
+}
+
+func TestCloudflareRetried(t *testing.T) {
+	f, calls := cloudflareListFixture(t, context.Background(), 2)
+	entries, err := f.List(context.Background(), "")
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+	assert.EqualValues(t, 3, calls.Load())
+}
+
+func TestCloudflareGivesUp(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.LowLevelRetries = 3
+	f, calls := cloudflareListFixture(t, ctx, -1)
+	_, err := f.List(ctx, "")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, api.ErrCloudflare), "got %v", err)
+	assert.EqualValues(t, 3, calls.Load(), "exactly --low-level-retries attempts")
+}
+
+func TestUploadChunkCloudflareRetried(t *testing.T) {
+	// A challenge comes before the upload host sees the chunk, so the
+	// chunk is sent again at the same offset.
+	fastCloudflareBackoff(t)
+	ft, f := uploadFixture(t)
+	ft.chunkCloudflare[1] = true
+	data := testData(1000)
+	info, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0-1000", "0-1000"}, chunkRanges(ft))
+	assert.Equal(t, data, ft.fileContent(info.FileID))
 }
 
 func TestCallRetriesOn5xx(t *testing.T) {
@@ -1976,4 +2036,20 @@ func TestListExactSizeCancel(t *testing.T) {
 	n := sizeRequests.Load()
 	time.Sleep(200 * time.Millisecond)
 	assert.Equal(t, n, sizeRequests.Load(), "size requests after List returned")
+}
+
+func TestUploadChunkCloudflareGivesUp(t *testing.T) {
+	// A chunk still challenged after --low-level-retries fails the upload
+	// without asking partialUpload again: a resync would only repeat it.
+	fastCloudflareBackoff(t)
+	ft, f := uploadFixture(t)
+	for i := 1; i <= 100; i++ {
+		ft.chunkCloudflare[i] = true
+	}
+	data := testData(1000)
+	_, _, err := f.upload(context.Background(), streamOnly(data), "f.bin", "0", int64(len(data)), crc32String(crc32.ChecksumIEEE(data)))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, api.ErrCloudflare), "got %v", err)
+	assert.Len(t, ft.chunks, fs.GetConfig(context.Background()).LowLevelRetries)
+	assert.Len(t, ft.partialCalls, 1)
 }

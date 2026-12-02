@@ -171,9 +171,11 @@ Downloading your own files does not consume transfer quota (measured
 with a 2 MiB download). Still use modest parallelism, for example
 `--transfers 2 --checkers 4`.
 
-If requests fail with `blocked by Cloudflare challenge`, Cloudflare is
-serving an interactive challenge to the client. The backend does not
-retry this. Try a different network or a different `user_agent`.
+If Cloudflare answers a request with an interactive challenge, the
+backend waits 30 seconds and tries again, up to `--low-level-retries`
+times (10 by default), slowing down for the requests that follow. If it
+still fails with `blocked by Cloudflare challenge`, try a different
+network or a different `user_agent`.
 
 ### Security: do not share debug logs
 

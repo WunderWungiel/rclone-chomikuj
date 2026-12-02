@@ -53,6 +53,10 @@ func newClientFs(ctx context.Context, opt *Options, baseURL string) *Fs {
 	return f
 }
 
+// cloudflareBackoff is how long to wait before retrying a request that was
+// answered with a Cloudflare challenge.
+var cloudflareBackoff = 30 * time.Second
+
 // isCloudflare reports whether a response looks like a Cloudflare challenge
 func isCloudflare(resp *http.Response, body []byte) bool {
 	if strings.EqualFold(resp.Header.Get("cf-mitigated"), "challenge") {
@@ -67,17 +71,27 @@ func isCloudflare(resp *http.Response, body []byte) bool {
 	return false
 }
 
-// errorHandler decodes a non-2xx response into an *api.Error, or a
-// non-retriable Cloudflare error
+// errorHandler decodes a non-2xx response into an *api.Error, or
+// api.ErrCloudflare for a Cloudflare challenge (see retryCloudflare)
 func errorHandler(resp *http.Response) error {
 	body, err := rest.ReadBody(resp)
 	if err != nil {
 		return fmt.Errorf("error reading error out of body: %w", err)
 	}
 	if isCloudflare(resp, body) {
-		return fserrors.NoRetryError(api.ErrCloudflare)
+		return api.ErrCloudflare
 	}
 	return api.ParseError(resp.StatusCode, body)
+}
+
+// retryCloudflare reports whether err is a Cloudflare challenge, and if so
+// returns it marked for the pacer to wait cloudflareBackoff before the
+// retry. Retries stay bounded by --low-level-retries.
+func retryCloudflare(err error) (bool, error) {
+	if !errors.Is(err, api.ErrCloudflare) {
+		return false, err
+	}
+	return true, pacer.RetryAfterError(err, cloudflareBackoff)
 }
 
 // shouldRetry returns a boolean as to whether this resp and err deserve to
@@ -88,6 +102,9 @@ func shouldRetry(ctx context.Context, resp *http.Response, err error) (bool, err
 	}
 	if fserrors.IsNoRetryError(err) {
 		return false, err
+	}
+	if retry, err := retryCloudflare(err); retry {
+		return true, err
 	}
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {

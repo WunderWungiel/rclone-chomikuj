@@ -115,6 +115,10 @@ func shouldRetryChunk(ctx context.Context, resp *http.Response, err error) (bool
 	if fserrors.ContextError(ctx, &err) || fserrors.IsNoRetryError(err) {
 		return false, err
 	}
+	// A challenge comes before the upload host sees the chunk.
+	if retry, err := retryCloudflare(err); retry {
+		return true, err
+	}
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {
 		return slices.Contains(chunkRetryCodes, apiErr.Status), err
@@ -294,6 +298,10 @@ func chunkResync(ctx context.Context, err error) (reason string, resync bool) {
 	}
 	if fserrors.IsNoRetryError(err) {
 		return "error", false
+	}
+	if errors.Is(err, api.ErrCloudflare) {
+		// already retried with backoff in uploadChunk
+		return "blocked by Cloudflare", false
 	}
 	return "network error", true
 }

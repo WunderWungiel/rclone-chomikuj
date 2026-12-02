@@ -69,6 +69,9 @@ type fakeTree struct {
 	// chunkStatus, if set for the n-th chunk POST (1-based), is answered
 	// instead of processing the chunk.
 	chunkStatus map[int]int
+	// chunkCloudflare, if set for the n-th chunk POST (1-based), answers
+	// it with a Cloudflare challenge page.
+	chunkCloudflare map[int]bool
 	// deleted records the IDs sent to files/delete.
 	deletedFiles, deletedFolders []int64
 	// moves, fileRenames and folderRenames record the mutation calls.
@@ -110,6 +113,8 @@ func newFakeTree() *fakeTree {
 		ignoreRange:  map[int64]bool{},
 		uploads:      map[string]*fakeUpload{},
 		chunkStatus:  map[int]int{},
+
+		chunkCloudflare: map[int]bool{},
 	}
 }
 
@@ -181,6 +186,10 @@ func (ft *fakeTree) startUploadHost(t *testing.T) {
 		}
 		c.Len = len(data)
 		ft.chunks = append(ft.chunks, c)
+		if ft.chunkCloudflare[len(ft.chunks)] {
+			writeCloudflare(w)
+			return
+		}
 		if status := ft.chunkStatus[len(ft.chunks)]; status != 0 {
 			w.WriteHeader(status)
 			return
@@ -550,4 +559,11 @@ func (ft *fakeTree) known(id string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// writeCloudflare answers with a Cloudflare challenge page.
+func writeCloudflare(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>`))
 }
