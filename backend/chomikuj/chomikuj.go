@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/backend/overview"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
@@ -21,7 +22,6 @@ import (
 	"github.com/rclone/rclone/lib/dircache"
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/rclone/rclone/lib/rest"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )

@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/fs/fserrors"
@@ -27,7 +28,6 @@ import (
 	"github.com/rclone/rclone/lib/encoder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 type fakeServer struct {

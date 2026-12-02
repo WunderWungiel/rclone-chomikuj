@@ -33,8 +33,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj"
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 const (

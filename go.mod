@@ -1,4 +1,4 @@
-module github.com/wunderwungiel/rclone-chomikuj
+module github.com/WunderWungiel/rclone-chomikuj
 
 go 1.27.4
 

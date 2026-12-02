@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 // fakeTree is an in-memory Chomikuj folder tree served by a fakeServer. Entries

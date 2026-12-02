@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj"
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/fs/config/configfile"
 	"github.com/rclone/rclone/fstest"
 	"github.com/rclone/rclone/fstest/fstests"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj"
 )
 
 // TestIntegration runs integration tests against the remote.

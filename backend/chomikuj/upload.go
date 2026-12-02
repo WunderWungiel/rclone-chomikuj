@@ -16,12 +16,12 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/readers"
 	"github.com/rclone/rclone/lib/rest"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 // crc32String formats a CRC32 the way the API wants it: lowercase hex with

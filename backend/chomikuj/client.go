@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/fshttp"
 	"github.com/rclone/rclone/lib/pacer"
 	"github.com/rclone/rclone/lib/rest"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 const (

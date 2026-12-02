@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/dircache"
 	"github.com/rclone/rclone/lib/rest"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 // fileDisplayName returns the name a file is shown with: FileName plus

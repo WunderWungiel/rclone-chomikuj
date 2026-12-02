@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/lib/rest"
-	"github.com/wunderwungiel/rclone-chomikuj/backend/chomikuj/api"
 )
 
 // ProbeClient exposes the backend's signed HTTP client for the one-off
