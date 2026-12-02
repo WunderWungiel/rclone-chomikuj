@@ -17,6 +17,13 @@
 #   RESTIC_FLAGS  extra global restic flags (e.g. "--pack-size 64")
 #   PHASES        comma-separated subset of: init,backup,backup2,snapshots,
 #                 restore,prune,check,readdata (default: all)
+#   KEEP_REPO     if set, don't purge REMOTE at the end (for soak rounds)
+#   REUSE_SRC     if set, keep $TRIAL_DIR/src from an earlier run instead
+#                 of generating SIZE of new data (SIZE is then ignored)
+#
+# A later soak round on a kept repository:
+#   REUSE_SRC=1 KEEP_REPO=1 PHASES=backup2,prune,check TRIAL_DIR=... \
+#     scripts/restic-trial.sh 0 [extra rclone flags...]
 #
 # Each phase prints one line:
 #   phase=<name> seconds=<n> requests=<n> errors=<n> exit=<code>
@@ -25,7 +32,7 @@
 set -uo pipefail
 
 if [[ $# -lt 1 || -z "${TRIAL_DIR:-}" ]]; then
-	sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 fi
 SIZE=$1
@@ -109,12 +116,21 @@ phase() {
 }
 
 cleanup() {
+	if [[ -n "${KEEP_REPO:-}" ]]; then
+		echo "keeping $REMOTE (KEEP_REPO is set)"
+		return
+	fi
 	echo "purging $REMOTE"
 	"$RCLONE_BIN" purge "$REMOTE" >"$TRIAL_DIR/purge.log" 2>&1 || echo "purge failed, see $TRIAL_DIR/purge.log"
 }
 trap cleanup EXIT
 
-gen_data "$(numfmt --from=iec "$SIZE")"
+if [[ -n "${REUSE_SRC:-}" ]]; then
+	[[ -d "$SRC" ]] || { echo "REUSE_SRC is set but $SRC is missing"; exit 2; }
+	echo "reusing $SRC: $(find "$SRC" -type f | wc -l) files, $(du -sb "$SRC" | cut -f1) bytes"
+else
+	gen_data "$(numfmt --from=iec "$SIZE")"
+fi
 
 run() { want "$1" || return 0; phase "$@" || exit 1; }
 
