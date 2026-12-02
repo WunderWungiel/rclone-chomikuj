@@ -19,6 +19,12 @@
 5. Unmeasured: API key expiry over a long run, rate limiting, storage quota, `rclone about`.
 6. No end-to-end restic run has ever been done.
 
+## Status (2026-12-02)
+
+- **Task 1 is done** (commit 9d0c5f4): results in `docs/restic-trial.md`. restic works end to end with `--chomikuj-exact-size` and fails `prune` without it. 5 GiB backup at 4.4 MiB/s; 5 HTTP 500s on chunk POSTs were all resumed.
+- **Task 2 is skipped** (user decision): the user's uplink is ≤ 40 Mbit/s, which the measured 4.4 MiB/s (≈ 37 Mbit/s) already reaches, so bigger chunks can't help. Keep `defaultChunkSize` at 512 KiB.
+- Start at **Task 3**. The trial script needs `restic` on `PATH` or `RESTIC_BIN` (restic 0.20.0 was built with `GOBIN=<dir> go install github.com/restic/restic/cmd/restic@v0.20.0`) and the remote `TestChomikuj:` configured. `TRIAL_DIR` needs about 2× the trial size of free space.
+
 ## Global Constraints
 
 - Module `github.com/wunderwungiel/rclone-chomikuj`, rclone `v1.76.0`. rclone's own libraries only; no new third-party module in `go.mod` (moving `golang.org/x/sync` or `go.etcd.io/bbolt` from indirect to direct is allowed).
@@ -49,13 +55,13 @@
 **Interfaces:**
 - Produces: `scripts/restic-trial.sh SIZE [extra rclone flags…]`, env `RESTIC_BIN` (default `restic`), `RCLONE_BIN` (default `./rclone`), `TRIAL_DIR` (scratch dir for source data, logs and restore; required). It prints one summary line per phase: `phase=<name> seconds=<n> requests=<n> errors=<n>`.
 
-- [ ] **Step 1: Write the script.** Phases, in order: generate `SIZE` of incompressible data in `$TRIAL_DIR/src` (files of mixed sizes: many 4 KiB–1 MiB, a few 50–500 MiB, made with `head -c … /dev/urandom`); `init`; `backup`; second `backup` after changing 5 % of the files (incremental); `snapshots`; `restore` to `$TRIAL_DIR/restore` then `diff -r` against `src`; `forget --keep-last 1 --prune`; `check`; `check --read-data-subset=10%`; finally `rclone purge TestChomikuj:restic-trial`. restic is run with `-r rclone:TestChomikuj:restic-trial`, `RESTIC_PASSWORD=trial`, `-o rclone.program="$RCLONE_BIN"` and `-o rclone.args="serve restic --stdio -vv --dump headers --log-file $TRIAL_DIR/<phase>.rclone.log <extra flags>"`. Requests per phase = count of `HTTP REQUEST` lines in that phase's log; errors = count of `ERROR` lines. Fails (exit non-zero) on the first failing phase, after still running the purge.
-- [ ] **Step 2: Smoke run** `TRIAL_DIR=<scratch> scripts/restic-trial.sh 200M` with no extra flags. Expected: `prune`/`check` complain about pack sizes (problem 1). Record the output in `docs/restic-trial.md`.
-- [ ] **Step 3: Smoke run with** `--chomikuj-exact-size`. Expected: all phases pass. Record.
-- [ ] **Step 4: Baseline run** `5G` with `--chomikuj-exact-size`. Record per-phase seconds, requests, MB/s for `backup`, and requests per pack for `check`. Also note any 401 re-login, 429, Cloudflare, or 5xx lines in the logs.
-- [ ] **Step 5: Commit** `scripts/restic-trial.sh` and `docs/restic-trial.md` (`test(chomikuj): restic end-to-end trial and baseline`).
+- [x] **Step 1: Write the script.** Phases, in order: generate `SIZE` of incompressible data in `$TRIAL_DIR/src` (files of mixed sizes: many 4 KiB–1 MiB, a few 50–500 MiB, made with `head -c … /dev/urandom`); `init`; `backup`; second `backup` after changing 5 % of the files (incremental); `snapshots`; `restore` to `$TRIAL_DIR/restore` then `diff -r` against `src`; `forget --keep-last 1 --prune`; `check`; `check --read-data-subset=10%`; finally `rclone purge TestChomikuj:restic-trial`. restic is run with `-r rclone:TestChomikuj:restic-trial`, `RESTIC_PASSWORD=trial`, `-o rclone.program="$RCLONE_BIN"` and `-o rclone.args="serve restic --stdio -vv --dump headers --log-file $TRIAL_DIR/<phase>.rclone.log <extra flags>"`. Requests per phase = count of `HTTP REQUEST` lines in that phase's log; errors = count of `ERROR` lines. Fails (exit non-zero) on the first failing phase, after still running the purge.
+- [x] **Step 2: Smoke run** `TRIAL_DIR=<scratch> scripts/restic-trial.sh 200M` with no extra flags. Expected: `prune`/`check` complain about pack sizes (problem 1). Record the output in `docs/restic-trial.md`.
+- [x] **Step 3: Smoke run with** `--chomikuj-exact-size`. Expected: all phases pass. Record.
+- [x] **Step 4: Baseline run** `5G` with `--chomikuj-exact-size`. Record per-phase seconds, requests, MB/s for `backup`, and requests per pack for `check`. Also note any 401 re-login, 429, Cloudflare, or 5xx lines in the logs.
+- [x] **Step 5: Commit** `scripts/restic-trial.sh` and `docs/restic-trial.md` (`test(chomikuj): restic end-to-end trial and baseline`).
 
-### Task 2: upload chunk size
+### Task 2: upload chunk size — SKIPPED (see Status)
 
 **Files:** `backend/chomikuj/chomikuj.go` (`defaultChunkSize`), `docs/chomikuj.md` (option default), `docs/restic-trial.md`.
 
@@ -112,7 +118,7 @@
 
 **Files:** `docs/chomikuj.md` (new section "Using with restic and Backrest"), `README.md` (one link line).
 
-- [ ] **Step 1:** Write the section from `docs/restic-trial.md`: repository string `rclone:remote:path`; restic option `-o rclone.args="serve restic --stdio --chomikuj-exact-size"` (and how to put it in Backrest's repo "Flags"); recommended `--pack-size 64` with the measured effect; connection count (`-o rclone.connections`) used in the trial; that downloads of your own files don't use transfer quota so `check --read-data-subset` is free; deletes are permanent; folders may be publicly visible — use a strong repository password; the measured times for 5 GB, scaled to 300 GB.
+- [ ] **Step 1:** Write the section from `docs/restic-trial.md`: repository string `rclone:remote:path`; restic option `-o rclone.args="serve restic --stdio --chomikuj-exact-size"` (and how to put it in Backrest's repo "Flags"); recommended `--pack-size 64` (4× fewer packs, so 4× fewer size fetches and uploads' per-pack overhead; its measured effect comes from Task 8 — if Task 8 hasn't run yet, state it as a recommendation without numbers); connection count (`-o rclone.connections`) used in the trial; that downloads of your own files don't use transfer quota so `check --read-data-subset` is free; deletes are permanent; folders may be publicly visible — use a strong repository password; the measured times for 5 GiB from `docs/restic-trial.md`, scaled to 300 GB (≈ 19 h first backup at 4.4 MiB/s; upload speed is bounded by the user's uplink).
 - [ ] **Step 2:** Commit `docs(chomikuj): using with restic and Backrest`.
 
 ### Task 8: soak test
