@@ -116,6 +116,13 @@ Looking up a single file always fetches its exact size.`,
 			Default:  false,
 			Advanced: true,
 		}, {
+			Name: "size_cache",
+			Help: `Remember the exact size of each file by its FileId between runs.
+
+A file's content never changes under one FileId, so this is always safe.`,
+			Default:  true,
+			Advanced: true,
+		}, {
 			Name:     "root_folder_id",
 			Help:     "ID of the folder to use as root.\n\nDefaults to \"0\", the account root.",
 			Default:  "0",
@@ -133,6 +140,7 @@ type Options struct {
 	Enc          encoder.MultiEncoder `config:"encoding"`
 	RootFolderID string               `config:"root_folder_id"`
 	ExactSize    bool                 `config:"exact_size"`
+	SizeCache    bool                 `config:"size_cache"`
 }
 
 // Fs represents a remote Chomikuj account
@@ -144,6 +152,8 @@ type Fs struct {
 	srv      *rest.Client
 	pacer    *fs.Pacer
 	dirCache *dircache.DirCache
+	// sizeCache remembers exact sizes by FileId; nil without size_cache.
+	sizeCache *sizeCache
 
 	loginMu     sync.Mutex // serialises logins so concurrent 401s don't stampede
 	mu          sync.RWMutex
@@ -179,6 +189,14 @@ func newFs(ctx context.Context, name, root string, opt *Options, baseURL string)
 	if err := f.login(ctx); err != nil {
 		return nil, err
 	}
+	if opt.SizeCache {
+		c, err := openSizeCache(ctx, f)
+		if err != nil {
+			fs.Logf(f, "Not caching sizes: %v", err)
+		} else {
+			f.sizeCache = c
+		}
+	}
 	f.dirCache = dircache.New(root, f.opt.RootFolderID, f)
 
 	// Find the current root
@@ -201,6 +219,7 @@ func newFs(ctx context.Context, name, root string, opt *Options, baseURL string)
 		if err == fs.ErrorObjectNotFound || err == fs.ErrorIsDir {
 			return f, nil
 		}
+		_ = f.sizeCache.close()
 		return nil, err
 	}
 	// f now points at the parent
@@ -371,6 +390,7 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	if err != nil {
 		return nil, err
 	}
+	f.sizeCache.put(ctx, info.FileID, info.Size)
 	if err := f.finishReplace(ctx, remote, leaf, older, info); err != nil {
 		return nil, err
 	}
@@ -652,4 +672,9 @@ func (f *Fs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string
 		}
 	}
 	return nil
+}
+
+// Shutdown closes the size cache.
+func (f *Fs) Shutdown(ctx context.Context) error {
+	return f.sizeCache.close()
 }

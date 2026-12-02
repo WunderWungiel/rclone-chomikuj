@@ -199,6 +199,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if err != nil {
 		return err
 	}
+	o.fs.sizeCache.put(ctx, info.FileID, info.Size)
 	if info.FileID != o.id && !slices.Contains(older, o.id) {
 		older = append(older, o.id)
 	}
@@ -223,6 +224,7 @@ var (
 	_ fs.Purger          = (*Fs)(nil)
 	_ fs.Mover           = (*Fs)(nil)
 	_ fs.DirMover        = (*Fs)(nil)
+	_ fs.Shutdowner      = (*Fs)(nil)
 	_ dircache.DirCacher = (*Fs)(nil)
 	_ fs.Object          = (*Object)(nil)
 	_ fs.IDer            = (*Object)(nil)

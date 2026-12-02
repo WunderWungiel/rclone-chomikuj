@@ -87,7 +87,15 @@ Set `--chomikuj-exact-size` (or `exact_size = true` in the config) to
 fetch the exact size of every listed file. This costs two extra small
 requests per listed file (a download URL and a 1-byte ranged GET), so
 listing large folders is slower. It is recommended for `sync` and `check`,
-which then compare sizes. The integration tests run with it on.
+which then compare sizes. The integration tests run with it on. The sizes
+are fetched `--checkers` at a time.
+
+Exact sizes are remembered by FileId between runs (`--chomikuj-size-cache`,
+on by default), in rclone's cache directory. A file's content never
+changes under one FileId, so with the cache `exact_size` costs requests
+only for files not seen before; uploaded files are remembered too. An
+unavailable file's size is not remembered, so it is asked again next time.
+Set `--chomikuj-size-cache=false` to turn this off.
 
 `rclone mount` and `rclone serve` need `--chomikuj-exact-size`: they show
 a file of unknown size as 0 bytes, and reading it can stop there.
@@ -270,6 +278,19 @@ Properties:
 - Env Var:     RCLONE_CHOMIKUJ_EXACT_SIZE
 - Type:        bool
 - Default:     false
+
+#### --chomikuj-size-cache
+
+Remember the exact size of each file by its FileId between runs.
+
+A file's content never changes under one FileId, so this is always safe.
+
+Properties:
+
+- Config:      size_cache
+- Env Var:     RCLONE_CHOMIKUJ_SIZE_CACHE
+- Type:        bool
+- Default:     true
 
 #### --chomikuj-root-folder-id
 

@@ -46,7 +46,12 @@ func (f *Fs) downloadURL(ctx context.Context, id int64) (string, error) {
 
 // exactSize fetches the size in bytes of the file id. Listings only give
 // it in KiB, so it is read from a 1-byte ranged download (see sizeFromURL).
+// A size in the size cache is returned without a request, and a fetched
+// size is put there.
 func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
+	if size, ok := f.sizeCache.get(ctx, id); ok {
+		return size, nil
+	}
 	url, err := f.downloadURL(ctx, id)
 	if err != nil {
 		return 0, err
@@ -55,6 +60,7 @@ func (f *Fs) exactSize(ctx context.Context, id int64) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("couldn't get size of file %d: %w", id, err)
 	}
+	f.sizeCache.put(ctx, id, size)
 	return size, nil
 }
 
