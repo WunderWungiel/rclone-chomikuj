@@ -237,7 +237,7 @@ func TestCloudflareDetected(t *testing.T) {
 
 // cloudflareListFixture answers the first challenges listing calls with a
 // Cloudflare challenge (all of them if challenges < 0), and counts them.
-func cloudflareListFixture(t *testing.T, ctx context.Context, challenges int32) (*Fs, *atomic.Int32) {
+func cloudflareListFixture(ctx context.Context, t *testing.T, challenges int32) (*Fs, *atomic.Int32) {
 	fastCloudflareBackoff(t)
 	ft := newFakeTree()
 	ft.addFile("0", "a", "bin", 10)
@@ -259,7 +259,7 @@ func cloudflareListFixture(t *testing.T, ctx context.Context, challenges int32) 
 }
 
 func TestCloudflareRetried(t *testing.T) {
-	f, calls := cloudflareListFixture(t, context.Background(), 2)
+	f, calls := cloudflareListFixture(context.Background(), t, 2)
 	entries, err := f.List(context.Background(), "")
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
@@ -269,7 +269,7 @@ func TestCloudflareRetried(t *testing.T) {
 func TestCloudflareGivesUp(t *testing.T) {
 	ctx, ci := fs.AddConfig(context.Background())
 	ci.LowLevelRetries = 3
-	f, calls := cloudflareListFixture(t, ctx, -1)
+	f, calls := cloudflareListFixture(ctx, t, -1)
 	_, err := f.List(ctx, "")
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, api.ErrCloudflare), "got %v", err)
@@ -279,7 +279,7 @@ func TestCloudflareGivesUp(t *testing.T) {
 // cloudflareFolderFs makes a logged-in client Fs whose folder listings are
 // always answered with a Cloudflare challenge, signalling challenged after
 // each one; other calls answer {}. Cloudflare retries wait backoff.
-func cloudflareFolderFs(t *testing.T, ctx context.Context, backoff time.Duration) (f *Fs, challenged chan time.Time) {
+func cloudflareFolderFs(ctx context.Context, t *testing.T, backoff time.Duration) (f *Fs, challenged chan time.Time) {
 	old := cloudflareBackoff
 	cloudflareBackoff = backoff
 	t.Cleanup(func() { cloudflareBackoff = old })
@@ -300,7 +300,7 @@ func cloudflareFolderFs(t *testing.T, ctx context.Context, backoff time.Duration
 func TestCloudflareFirstRetryWaits(t *testing.T) {
 	ctx, ci := fs.AddConfig(context.Background())
 	ci.LowLevelRetries = 2
-	f, challenged := cloudflareFolderFs(t, ctx, 300*time.Millisecond)
+	f, challenged := cloudflareFolderFs(ctx, t, 300*time.Millisecond)
 	_, err := f.call(ctx, "GET", "/api/v3/folders", nil, nil, nil)
 	require.ErrorIs(t, err, api.ErrCloudflare)
 	first, second := <-challenged, <-challenged
@@ -311,7 +311,7 @@ func TestCloudflareDoesNotStallOtherCalls(t *testing.T) {
 	// Only the challenged call waits: other calls go on at the usual pace.
 	ctx, ci := fs.AddConfig(context.Background())
 	ci.LowLevelRetries = 2
-	f, challenged := cloudflareFolderFs(t, ctx, time.Second)
+	f, challenged := cloudflareFolderFs(ctx, t, time.Second)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -330,7 +330,7 @@ func TestCloudflareDoesNotStallOtherCalls(t *testing.T) {
 func TestCloudflareWaitCancelled(t *testing.T) {
 	ctx, ci := fs.AddConfig(context.Background())
 	ci.LowLevelRetries = 2
-	f, challenged := cloudflareFolderFs(t, ctx, time.Minute)
+	f, challenged := cloudflareFolderFs(ctx, t, time.Minute)
 	ctx, cancel := context.WithCancel(ctx)
 	go func() { <-challenged; cancel() }()
 	start := time.Now()
