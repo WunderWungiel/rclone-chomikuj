@@ -75,3 +75,28 @@ no 429, no Cloudflare challenge.
   plus `partialUpload`); every upload resumed via `partialUpload` and
   succeeded. One login per phase, no 401 re-login, no 429, no Cloudflare
   challenge.
+
+## 2026-12-02/03: 50 GiB soak, round 1, `--chomikuj-exact-size`, `--pack-size 64`
+
+53 687 091 200 bytes in 40 905 files; 822 packs of 64 MiB. Parallel size
+fetches and the size cache (Tasks 3 and 4) are in this build. The
+repository is kept for later incremental rounds.
+
+| phase | seconds | requests | result |
+|---|---:|---:|---|
+| init | 18 | 26 | ok |
+| backup | 8 125 | 105 592 | ok, **6.3 MiB/s** |
+| backup2 | 295 | 3 924 | ok (1.84 GiB added) |
+| snapshots | 6 | 19 | ok |
+| restore | 3 174 | 6 806 | ok, identical to source (16.1 MiB/s) |
+| forget --prune | 24 | 311 | ok (1 pack repacked) |
+| check | 21 | 285 | ok |
+| check --read-data-subset=10% | 315 | 453 | ok (82 packs read) |
+
+- The size cache works. `prune` and `check` listed all 822 packs but
+  fetched only 2 and 7 exact sizes. The 5 GiB baseline fetched one size
+  per pack (≈ 660 requests for 316 packs). `check` took 21 s, against
+  55 s for a repository 10× smaller.
+- At 6.3 MiB/s a first backup of 300 GB takes about 13 hours.
+- Every HTTP answer was 200 or 206: no 5xx, no 401 re-login (one login
+  per phase), no 429, no Cloudflare challenge (`cf-mitigated`).
