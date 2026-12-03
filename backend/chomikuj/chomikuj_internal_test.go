@@ -276,6 +276,69 @@ func TestCloudflareGivesUp(t *testing.T) {
 	assert.EqualValues(t, 3, calls.Load(), "exactly --low-level-retries attempts")
 }
 
+// cloudflareFolderFs makes a logged-in client Fs whose folder listings are
+// always answered with a Cloudflare challenge, signalling challenged after
+// each one; other calls answer {}. Cloudflare retries wait backoff.
+func cloudflareFolderFs(t *testing.T, ctx context.Context, backoff time.Duration) (f *Fs, challenged chan time.Time) {
+	old := cloudflareBackoff
+	cloudflareBackoff = backoff
+	t.Cleanup(func() { cloudflareBackoff = old })
+	challenged = make(chan time.Time, 10)
+	srv := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.Path == "/api/v3/folders" {
+			writeCloudflare(w)
+			challenged <- time.Now()
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	f = newClientFs(ctx, &Options{Username: "user", Password: obscure.MustObscure("secret"), UserAgent: "android/3.8.4 (test)"}, srv.URL)
+	require.NoError(t, f.login(context.Background()))
+	return f, challenged
+}
+
+func TestCloudflareFirstRetryWaits(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.LowLevelRetries = 2
+	f, challenged := cloudflareFolderFs(t, ctx, 300*time.Millisecond)
+	_, err := f.call(ctx, "GET", "/api/v3/folders", nil, nil, nil)
+	require.ErrorIs(t, err, api.ErrCloudflare)
+	first, second := <-challenged, <-challenged
+	assert.GreaterOrEqual(t, second.Sub(first), 300*time.Millisecond, "the first retry waits the backoff")
+}
+
+func TestCloudflareDoesNotStallOtherCalls(t *testing.T) {
+	// Only the challenged call waits: other calls go on at the usual pace.
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.LowLevelRetries = 2
+	f, challenged := cloudflareFolderFs(t, ctx, time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = f.call(ctx, "GET", "/api/v3/folders", nil, nil, nil)
+	}()
+	<-challenged
+	start := time.Now()
+	for range 3 {
+		_, err := f.call(ctx, "GET", "/api/v3/account/info", nil, nil, nil)
+		require.NoError(t, err)
+	}
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
+	<-done
+}
+
+func TestCloudflareWaitCancelled(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.LowLevelRetries = 2
+	f, challenged := cloudflareFolderFs(t, ctx, time.Minute)
+	ctx, cancel := context.WithCancel(ctx)
+	go func() { <-challenged; cancel() }()
+	start := time.Now()
+	_, err := f.call(ctx, "GET", "/api/v3/folders", nil, nil, nil)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second, "a cancelled context ends the wait")
+}
+
 func TestUploadChunkCloudflareRetried(t *testing.T) {
 	// A challenge comes before the upload host sees the chunk, so the
 	// chunk is sent again at the same offset.

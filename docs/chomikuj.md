@@ -85,7 +85,8 @@ No hashes are supported: the API gives none.
 ### Sizes
 
 A listing only gives sizes in KiB, rounded down, so by default listed
-files have an **unknown size (-1)**. Since there are no modification times
+files have an **unknown size (-1)**, unless their exact size is in the
+size cache (see below). Since there are no modification times
 or hashes either, `rclone sync` and `rclone check` then have nothing to
 compare for a file that exists on both sides: it is treated as unchanged
 even if its content changed. Only new and missing files are noticed.
@@ -104,6 +105,8 @@ only for files not seen before; uploaded files are remembered too. An
 unavailable file's size is not remembered, so it is asked again next time,
 and neither is a size that doesn't fit the KiB of the file's listing entry
 (a remembered one that doesn't fit is fetched again).
+Without `exact_size`, listings still use remembered sizes (they cost no
+request), so files seen before show their exact size and the rest -1.
 Set `--chomikuj-size-cache=false` to turn this off.
 
 `rclone mount` and `rclone serve` need `--chomikuj-exact-size`: they show
@@ -181,8 +184,9 @@ with a 2 MiB download). Still use modest parallelism, for example
 `--transfers 2 --checkers 4`.
 
 If Cloudflare answers a request with an interactive challenge, the
-backend waits 30 seconds and tries again, up to `--low-level-retries`
-times (10 by default), slowing down for the requests that follow. If it
+backend waits 30 seconds and tries that request again, up to
+`--low-level-retries` times (10 by default). Other requests are not held
+back while it waits. If it
 still fails with `blocked by Cloudflare challenge`, try a different
 network or a different `user_agent`.
 
@@ -256,7 +260,7 @@ Recommendations:
   `check --read-data-subset=…` and restores are free.
 - Deletes are permanent (no trash): a `forget --prune` can't be undone.
 - Keep the repository under `Prywatne/` (as in the examples above), which
-  other users can't browse; other folders may be public. restic encrypts
+  other users can't open without the account password; other folders may be public. restic encrypts
   everything anyway, so also use a strong repository password: anyone who
   can download the repository can try passwords offline.
 - `prune` repacks partly used packs once unused data passes 5 %
@@ -346,10 +350,10 @@ Properties:
 Fetch the exact size of each listed file.
 
 Listings only give file sizes rounded down to KiB, so by default listed
-files have an unknown size (-1), and sync can't tell that a file which
-kept its name has changed. With this set each listed file costs two
-extra small requests (a download URL and a 1-byte ranged GET) to find
-its exact size.
+files have an unknown size (-1) unless it is in the size cache, and
+sync can't tell that a file which kept its name has changed. With this
+set each listed file costs two extra small requests (a download URL and
+a 1-byte ranged GET) to find its exact size.
 
 Looking up a single file always fetches its exact size.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/lib/kv"
@@ -20,6 +21,10 @@ import (
 type sizeCache struct {
 	db      *kv.DB
 	account string
+	// closeOnce stops db once: Fs of one remote share the store, and each
+	// stop drops one of its references.
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // openSizeCache opens the size cache of the remote of f, for the account
@@ -50,6 +55,38 @@ type kvOp func(ctx context.Context, b kv.Bucket) error
 // Do runs the function.
 func (op kvOp) Do(ctx context.Context, b kv.Bucket) error { return op(ctx, b) }
 
+// do runs fn on the store and returns its result, or ctx's error as soon
+// as ctx is done: the store runs one operation at a time and can wait
+// seconds for another process to release the file. An abandoned operation
+// still runs later; its result is dropped.
+func do[T any](ctx context.Context, db *kv.DB, write bool, fn func(b kv.Bucket) (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+	done := make(chan result, 1)
+	go func() {
+		var r result
+		r.err = db.Do(write, kvOp(func(_ context.Context, b kv.Bucket) error {
+			var err error
+			r.v, err = fn(b)
+			return err
+		}))
+		done <- r
+	}()
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
 // key is the key of file id in the cache.
 func (c *sizeCache) key(id int64) []byte {
 	return []byte(c.account + "/" + strconv.FormatInt(id, 10))
@@ -61,27 +98,32 @@ func (c *sizeCache) get(ctx context.Context, id, kib int64) (size int64, ok bool
 	if c == nil {
 		return 0, false
 	}
-	err := c.db.Do(false, kvOp(func(ctx context.Context, b kv.Bucket) error {
+	size, err := do(ctx, c.db, false, func(b kv.Bucket) (int64, error) {
 		v := b.Get(c.key(id))
 		if v == nil {
-			return nil
+			return -1, nil
 		}
 		n, err := strconv.ParseInt(string(v), 10, 64)
 		if err != nil || n < 0 {
-			return fmt.Errorf("bad size cache entry %q for file %d", v, id)
+			return -1, fmt.Errorf("bad size cache entry %q for file %d", v, id)
 		}
-		size, ok = n, true
-		return nil
-	}))
-	if err != nil && !errors.Is(err, kv.ErrEmpty) {
+		return n, nil
+	})
+	if errors.Is(err, kv.ErrEmpty) {
+		return 0, false
+	}
+	if err != nil {
 		fs.Debugf(nil, "chomikuj: couldn't read size cache: %v", err)
 		return 0, false
 	}
-	if ok && !fitsKiB(size, kib) {
+	if size < 0 {
+		return 0, false
+	}
+	if !fitsKiB(size, kib) {
 		fs.Debugf(nil, "chomikuj: ignoring cached size %d of file %d: listed as %d KiB", size, id, kib)
 		return 0, false
 	}
-	return size, ok
+	return size, true
 }
 
 // put remembers size as the size of file id, unless it doesn't fit kib,
@@ -95,18 +137,19 @@ func (c *sizeCache) put(ctx context.Context, id, size, kib int64) {
 		fs.Debugf(nil, "chomikuj: not caching size %d of file %d: listed as %d KiB", size, id, kib)
 		return
 	}
-	err := c.db.Do(true, kvOp(func(ctx context.Context, b kv.Bucket) error {
-		return b.Put(c.key(id), []byte(strconv.FormatInt(size, 10)))
-	}))
+	_, err := do(ctx, c.db, true, func(b kv.Bucket) (struct{}, error) {
+		return struct{}{}, b.Put(c.key(id), []byte(strconv.FormatInt(size, 10)))
+	})
 	if err != nil {
 		fs.Debugf(nil, "chomikuj: couldn't write size cache: %v", err)
 	}
 }
 
-// close stops the cache's store.
+// close stops the cache's store. Only the first call does anything.
 func (c *sizeCache) close() error {
 	if c == nil {
 		return nil
 	}
-	return c.db.Stop(false)
+	c.closeOnce.Do(func() { c.closeErr = c.db.Stop(false) })
+	return c.closeErr
 }

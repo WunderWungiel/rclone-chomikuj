@@ -107,10 +107,10 @@ func init() {
 			Help: `Fetch the exact size of each listed file.
 
 Listings only give file sizes rounded down to KiB, so by default listed
-files have an unknown size (-1), and sync can't tell that a file which
-kept its name has changed. With this set each listed file costs two
-extra small requests (a download URL and a 1-byte ranged GET) to find
-its exact size.
+files have an unknown size (-1) unless it is in the size cache, and
+sync can't tell that a file which kept its name has changed. With this
+set each listed file costs two extra small requests (a download URL and
+a 1-byte ranged GET) to find its exact size.
 
 Looking up a single file always fetches its exact size.`,
 			Default:  false,
@@ -487,6 +487,13 @@ func (f *Fs) List(ctx context.Context, dir string) (entries fs.DirEntries, err e
 	if f.opt.ExactSize {
 		if err := f.fetchSizes(ctx, objs); err != nil {
 			return nil, err
+		}
+	} else {
+		// Cached sizes cost no request, so use them anyway.
+		for _, o := range objs {
+			if size, ok := f.sizeCache.get(ctx, o.id, o.kib); ok {
+				o.size = size
+			}
 		}
 	}
 	for _, o := range objs {

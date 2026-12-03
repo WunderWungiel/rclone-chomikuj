@@ -116,7 +116,7 @@ func shouldRetryChunk(ctx context.Context, resp *http.Response, err error) (bool
 		return false, err
 	}
 	// A challenge comes before the upload host sees the chunk.
-	if retry, err := retryCloudflare(err); retry {
+	if retry, err := retryCloudflare(ctx, err); retry {
 		return true, err
 	}
 	var apiErr *api.Error

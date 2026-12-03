@@ -85,13 +85,25 @@ func errorHandler(resp *http.Response) error {
 }
 
 // retryCloudflare reports whether err is a Cloudflare challenge, and if so
-// returns it marked for the pacer to wait cloudflareBackoff before the
-// retry. Retries stay bounded by --low-level-retries.
-func retryCloudflare(err error) (bool, error) {
+// waits cloudflareBackoff (or until ctx is done) before saying to retry.
+// The wait happens here, in the challenged call, and not through the
+// pacer: a pacer.RetryAfterError only delays the call after the next one,
+// so the first retry would go out at once, and it would space every other
+// call by the backoff too. Having waited, the error is marked for the
+// pacer to add no backoff of its own. Retries stay bounded by
+// --low-level-retries.
+func retryCloudflare(ctx context.Context, err error) (bool, error) {
 	if !errors.Is(err, api.ErrCloudflare) {
 		return false, err
 	}
-	return true, pacer.RetryAfterError(err, cloudflareBackoff)
+	t := time.NewTimer(cloudflareBackoff)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true, pacer.RetryAfterError(err, 0)
+	case <-ctx.Done():
+		return false, err
+	}
 }
 
 // shouldRetry returns a boolean as to whether this resp and err deserve to
@@ -103,7 +115,7 @@ func shouldRetry(ctx context.Context, resp *http.Response, err error) (bool, err
 	if fserrors.IsNoRetryError(err) {
 		return false, err
 	}
-	if retry, err := retryCloudflare(err); retry {
+	if retry, err := retryCloudflare(ctx, err); retry {
 		return true, err
 	}
 	var apiErr *api.Error
