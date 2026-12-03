@@ -100,3 +100,32 @@ repository is kept for later incremental rounds.
 - At 6.3 MiB/s a first backup of 300 GB takes about 13 hours.
 - Every HTTP answer was 200 or 206: no 5xx, no 401 re-login (one login
   per phase), no 429, no Cloudflare challenge (`cf-mitigated`).
+
+## 2026-12-03: 50 GiB soak, rounds 2–4
+
+The same repository and source as round 1, run back to back (07:23–08:28)
+instead of on later days. Every phase logs in afresh, so spacing the rounds
+by days would not have tested key expiry either. Each round changes 5 % of
+the files (2 046 files), runs `backup`, then `forget --keep-last 1 --prune`,
+then `check`. Round 4 purged the repository afterwards.
+
+| round | backup s | added | backup req | prune s | repacked | removed | prune req | check s | check req |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 365 | 1.98 GiB | 4 274 | 310 | 36 packs, 2.16 GiB | 1.16 GiB | 3 019 | 24 | 286 |
+| 3 | 377 | 2.05 GiB | 4 421 | 986 | 95 packs, 5.92 GiB | 2.04 GiB | 9 813 | 21 | 291 |
+| 4 | 426 | 2.29 GiB | 4 931 | 1 335 | 121 packs, 7.54 GiB | 2.27 GiB | 12 803 | 24 | 293 |
+
+- All phases succeeded. Every HTTP answer was 200 or 206: no 5xx, no 401
+  re-login (one login per phase), no 429, no Cloudflare challenge
+  (`cf-mitigated`).
+- `check` stays at ≈ 22 s and fetches 7 exact sizes per run: the size
+  cache keeps working as the repository changes.
+- `prune` grows from round to round. restic's default `--max-unused 5%`
+  lets unused data build up and then repacks partly used packs to get
+  back under 5 % (after every prune: 4.99 %). With 64 MiB packs and
+  scattered changes, each removed GiB costs 2–3.3 GiB of repacking, and a
+  repack is a download plus an upload. Round 4 repacked 7.5 GiB in 21 min
+  (≈ 6 MiB/s, the uplink). `--keep-last 1` with 5 % churn per round is a
+  harsh case: a normal retention policy deletes less per prune.
+- The longest any one login was used: round 1's backup, 2 h 15 min, with
+  no re-login. Longer sessions were not tested.

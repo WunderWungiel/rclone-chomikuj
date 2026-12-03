@@ -123,5 +123,5 @@
 
 ### Task 8: soak test
 
-- [ ] **Step 1:** Re-run Task 1's script at `50G` with the final defaults and `--pack-size 64`; then three more incremental `backup` + `forget --prune` + `check` rounds on later days (5 % changed each time). Record each round in `docs/restic-trial.md`, including any 401 re-login seen (key expiry, problem 5).
-- [ ] **Step 2:** Update the Status section of `docs/chomikuj.md` with the verdict (ready / not ready for 300 GB, and why); commit `docs(chomikuj): restic soak test results`.
+- [x] **Step 1:** Re-run Task 1's script at `50G` with the final defaults and `--pack-size 64`; then three more incremental `backup` + `forget --prune` + `check` rounds on later days (5 % changed each time). Record each round in `docs/restic-trial.md`, including any 401 re-login seen (key expiry, problem 5).
+- [x] **Step 2:** Update the Status section of `docs/chomikuj.md` with the verdict (ready / not ready for 300 GB, and why); commit `docs(chomikuj): restic soak test results`.

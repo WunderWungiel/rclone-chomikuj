@@ -30,8 +30,15 @@ service with the probe. What is known:
 - Zero-byte uploads work.
 - A name ending in a period loses the period on the server (`dot.` becomes
   `dot`).
-- An invalid API key answers `401`; the backend logs in again. Whether and
-  when a key expires on its own was not measured.
+- An invalid API key answers `401`; the backend logs in again. No key
+  expired within 2 h 15 min of use (the longest run measured).
+- **Ready for a 300 GB restic repository** (soak test, 2026-12-03, see
+  [restic-trial.md](restic-trial.md)): a 50 GiB repository went through a
+  full backup, restore (identical to the source), four incremental
+  backups, four `forget --prune` runs and `check`s with no failed request
+  and no 401, 429 or Cloudflare challenge. Expect about 13 hours for the
+  first 300 GB on a 6.3 MiB/s uplink, and `prune` runs that repack a few
+  GiB (minutes to tens of minutes) once unused data passes 5 %.
 - There is no up-front file size limit (an upload of 4 TiB was accepted).
 - Downloading your own files does not count against the transfer quota:
   a full 2 MiB download left `Transfer` unchanged.
@@ -211,14 +218,14 @@ restic starts rclone itself, so point it at this build of rclone (not a
 stock one, which has no `chomikuj` backend) and pass the flag:
 
 ```console
-restic -r rclone:remote:backups/restic \
+restic -r rclone:remote:Prywatne/restic \
   -o rclone.program=/path/to/this/rclone \
   -o rclone.args="serve restic --stdio --chomikuj-exact-size" \
   --pack-size 64 \
   init
 ```
 
-In Backrest, set the repository URI to `rclone:remote:backups/restic` and
+In Backrest, set the repository URI to `rclone:remote:Prywatne/restic` and
 add these entries under the repository's "Flags":
 
 ```text
@@ -236,8 +243,8 @@ Recommendations:
 - **`--pack-size 64`** (MiB) instead of restic's default 16 MiB: 4× fewer
   packs, so 4× fewer files to list, fewer exact-size fetches and less
   per-pack upload overhead (each pack costs an existence check, a
-  `partialUpload` and a listing to find the new file). Its effect has not
-  been measured yet.
+  `partialUpload` and a listing to find the new file). On a 50 GiB
+  repository (822 packs) `check` took about 22 s.
 - Exact sizes are remembered between runs (`--chomikuj-size-cache`, on by
   default, kept in rclone's cache directory, e.g. `~/.cache/rclone/kv`).
   The first `check` or `prune` after a backup only asks for the sizes of
@@ -248,8 +255,14 @@ Recommendations:
 - Downloading your own files does not use transfer quota, so
   `check --read-data-subset=…` and restores are free.
 - Deletes are permanent (no trash): a `forget --prune` can't be undone.
-- Chomikuj folders may be publicly visible. restic encrypts everything,
-  so use a strong repository password.
+- Keep the repository under `Prywatne/` (as in the examples above), which
+  other users can't browse; other folders may be public. restic encrypts
+  everything anyway, so also use a strong repository password: anyone who
+  can download the repository can try passwords offline.
+- `prune` repacks partly used packs once unused data passes 5 %
+  (`--max-unused`); a repack downloads and re-uploads the pack, so it is
+  bounded by your uplink. In the soak test a prune repacked up to 7.5 GiB
+  (21 min). Raise `--max-unused` (e.g. `10%`) to prune less often.
 
 Expected times, from the 5 GiB trial (default 16 MiB packs, before the
 size cache and parallel size fetches): the first backup ran at 4.4 MiB/s,
