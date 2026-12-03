@@ -2,3 +2,5 @@
 /rclone
 /testdata-raw/
 integration.log
+/rclone-chomikuj
+/info.json

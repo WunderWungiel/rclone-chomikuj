@@ -145,3 +145,11 @@ go test ./backend/chomikuj -remote TestChomikuj: -v -timeout 60m
 ```
 
 See [Development and testing](docs/chomikuj.md#development-and-testing).
+
+## License and disclaimer
+
+MIT, see [LICENSE](LICENSE). rclone itself is MIT too.
+
+This project is not affiliated with, endorsed by or supported by
+Chomikuj.pl. It uses an unofficial API: use it at your own risk and within
+Chomikuj's terms of service.
