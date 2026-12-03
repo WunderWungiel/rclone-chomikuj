@@ -6,273 +6,231 @@ description: "Rclone docs for Chomikuj.pl"
 # Chomikuj
 
 [Chomikuj.pl](https://chomikuj.pl) is a Polish file hosting service. This
-backend is **experimental** and lives out of tree: it is not part of
-upstream rclone, so you have to build the binary yourself (see
-[README.md](../README.md)).
+backend is not part of upstream rclone: build the binary from this
+repository (see [README.md](../README.md)).
 
-Paths are specified as `remote:path`
+It uses the unofficial mobile API (`mobile.chomikuj.pl/api/v3`), so it is
+**experimental**: Chomikuj can change that API without notice.
 
-Paths may be as deep as required, e.g. `remote:directory/subdirectory`.
+Paths look like `remote:path`, e.g. `remote:Dokumenty/2026`.
 
-## Status
+## At a glance
 
-The backend talks to the unofficial mobile API
-(`mobile.chomikuj.pl/api/v3`). Its behaviour was measured against the real
-service with the probe. What is known:
+| | |
+|---|---|
+| Modification times | no (the API has none) |
+| Hashes | no (the API has none) |
+| Exact sizes | only with `exact_size` (listings give KiB) |
+| Trash | no: deletes are permanent |
+| Server-side move/rename | yes, unless the extension changes |
+| Free space (`rclone about`) | no |
+| Case-sensitive names | no |
+| Max file size | no limit found (a 4 TiB upload was accepted at the start) |
 
-- A file listing has a size in KiB, rounded down, and no dates and no
-  hash. The exact size in bytes is only available from a ranged download.
-- Deletes are permanent: there is no trash. Deleting a folder deletes its
-  contents.
-- A same-name upload is never deduplicated: the server stores it under a
-  new name (`one`, `one(1)`, `one(2)`), even with identical content. The
-  backend's overwrite then renames it back (see Uploads).
-- Zero-byte uploads work.
-- A name ending in a period loses the period on the server (`dot.` becomes
-  `dot`).
-- An invalid API key answers `401`; the backend logs in again. No key
-  expired within 2 h 15 min of use (the longest run measured).
-- **Ready for a 300 GB restic repository** (soak test, 2026-12-03, see
-  [restic-trial.md](restic-trial.md)): a 50 GiB repository went through a
-  full backup, restore (identical to the source), four incremental
-  backups, four `forget --prune` runs and `check`s with no failed request
-  and no 401, 429 or Cloudflare challenge. Expect about 13 hours for the
-  first 300 GB on a 6.3 MiB/s uplink, and `prune` runs that repack a few
-  GiB (minutes to tens of minutes) once unused data passes 5 %.
-- There is no up-front file size limit (an upload of 4 TiB was accepted).
-- Downloading your own files does not count against the transfer quota:
-  a full 2 MiB download left `Transfer` unchanged.
-
-If you have a throwaway account you can help by running the probe, which
-records raw API responses:
-
-```console
-CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe
-```
-
-**Warning:** the probe writes `testdata-raw/`, which contains the API key
-(and request details). Do not share it unsanitised. Use a throwaway
-account, not your real one.
+Tested against the real service: the rclone integration suite passes
+(2026-11-14), and a 50 GiB restic repository went through backups,
+restores, prunes and checks with no failed request (2026-12-03, see
+[restic-trial.md](restic-trial.md)).
 
 ## Configuration
-
-Run
 
 ```console
 rclone config
 ```
 
-choose `n) New remote`, give it a name, pick type `chomikuj`, then enter
-your Chomikuj username and password (the password is stored obscured in
-the config file). The advanced options can normally be left alone.
-
-Once configured:
+Choose `n` (new remote), give it a name, pick type `chomikuj`, then enter
+your **username** (the chomik's name, as in `chomikuj.pl/<name>`) and
+password. The password is stored obscured. The advanced options can
+normally be left alone; turn on `exact_size` if you use `sync`, `check`,
+`mount`, `serve` or restic.
 
 ```console
 rclone lsd remote:
-rclone ls remote:folder
+rclone ls remote:Dokumenty
 rclone copy /home/source remote:backup --transfers 2 --checkers 4
 ```
 
-### Modification times and hashes
+Use modest parallelism, like `--transfers 2 --checkers 4`.
 
-Modification times are **not supported**: the API gives no dates.
-`ModTime` returns the time the object was listed, so `--update`,
-`--min-age` and `--max-age` do not work meaningfully.
-
-No hashes are supported: the API gives none.
+## How it behaves
 
 ### Sizes
 
-A listing only gives sizes in KiB, rounded down, so by default listed
-files have an **unknown size (-1)**, unless their exact size is in the
-size cache (see below). Since there are no modification times
-or hashes either, `rclone sync` and `rclone check` then have nothing to
-compare for a file that exists on both sides: it is treated as unchanged
-even if its content changed. Only new and missing files are noticed.
+A listing gives each file's size in KiB, rounded down. By default the
+backend reports listed files with an **unknown size (-1)**. With no
+modification times or hashes either, `sync` and `check` then can't tell
+that a file with the same name changed: only new and missing files are
+noticed.
 
-Set `--chomikuj-exact-size` (or `exact_size = true` in the config) to
-fetch the exact size of every listed file. This costs two extra small
-requests per listed file (a download URL and a 1-byte ranged GET), so
-listing large folders is slower. It is recommended for `sync` and `check`,
-which then compare sizes. The integration tests run with it on. The sizes
-are fetched `--checkers` at a time.
+**`exact_size`** (`--chomikuj-exact-size`, or `exact_size = true` in the
+config) fetches the exact size of each listed file. It costs two small
+requests per file (a download URL and a 1-byte ranged download), run
+`--checkers` at a time. Use it for:
 
-Exact sizes are remembered by FileId between runs (`--chomikuj-size-cache`,
-on by default), in rclone's cache directory. A file's content never
-changes under one FileId, so with the cache `exact_size` costs requests
-only for files not seen before; uploaded files are remembered too. An
-unavailable file's size is not remembered, so it is asked again next time,
-and neither is a size that doesn't fit the KiB of the file's listing entry
-(a remembered one that doesn't fit is fetched again).
-Without `exact_size`, listings still use remembered sizes (they cost no
-request), so files seen before show their exact size and the rest -1.
-Set `--chomikuj-size-cache=false` to turn this off.
+- `sync` and `check`, which can then compare sizes;
+- `mount` and `serve`, which otherwise show files as 0 bytes and may stop
+  reading there;
+- restic and Backrest, where it is required.
 
-`rclone mount` and `rclone serve` need `--chomikuj-exact-size`: they show
-a file of unknown size as 0 bytes, and reading it can stop there.
+**The size cache** (`size_cache`, on by default) remembers exact sizes
+between runs, keyed by account and FileId, in rclone's cache directory
+(e.g. `~/.cache/rclone/kv`). A file's content never changes under one
+FileId, so with the cache `exact_size` only costs requests for files not
+seen before. Uploaded files are remembered too. Even without
+`exact_size`, listings use sizes already in the cache. Keep the cache
+directory persistent (in Docker, a volume behind `XDG_CACHE_HOME`).
 
-Looking up a single file by path always fetches the exact size, and so
-does an object returned from an upload. A file that the service reports as
-unavailable for download (codes 604/605), or whose ranged GET answers in a
-form that gives no size, gets size -1, with a log line, instead of failing
-the listing.
-
-### Restricted filename characters
-
-The default `encoding` is `Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,LeftSpace,LeftPeriod,LeftCrLfHtVt,RightSpace,RightPeriod,RightCrLfHtVt,InvalidUtf8,Dot`
-(the rclone base set plus Windows-reserved characters, backslash, control
-characters, leading and trailing spaces and CR/LF/HT/VT, a leading and a
-trailing period, and invalid UTF-8). On the real service:
-
-- the server splits names at the last dot into name and extension and
-  strips a trailing period (`dot.` is stored as `dot`);
-- a name starting with a period never shows up in listings;
-- a leading or trailing CR, LF, HT or VT is trimmed from folder names, and
-  a file name with a control character gets no upload URL.
-
-Without the encoding such names would not round-trip. The rest of the
-default set has not yet been checked with `rclone test info`, see
-Development below. Names are compared case-insensitively.
-
-### Renames that change the extension
-
-The server cannot change a file's extension. Server-side `Move` is
-therefore refused when the new extension differs from the one stored on
-the server, **including a change of case only** (`a.TXT` to `a.txt`), and
-rclone falls back to copy and delete.
-Other renames and moves, and directory moves, are server-side.
+A cached size is only used if it fits the KiB of the listing, and a size
+that doesn't fit is never cached. Looking up a single file by path always
+fetches its exact size. A file Chomikuj reports as unavailable (codes
+604/605) gets size -1 and a log line instead of failing the listing.
 
 ### Uploads
 
-Chomikuj needs the size and CRC32 of a file before upload starts. When
-rclone does not already know both (streamed input from `rclone rcat`,
-writes through `rclone mount`), the data is **spooled to a temporary file**
-in the system temp directory first. Make sure there is space for it.
+Chomikuj needs a file's size and CRC32 before the upload starts. When
+rclone doesn't know them (`rclone rcat`, writes through `mount`), the data
+is first **spooled to a temporary file** in the system temp directory, so
+make sure it has room. For `mount` use `--vfs-cache-mode writes` (or
+`full`).
 
-For `rclone mount` use `--vfs-cache-mode writes` (or `full`), and
-`--chomikuj-exact-size` so that listed files show their real size (see
-Sizes above). The same goes for `rclone serve`.
+Chomikuj never overwrites: uploading an existing name stores the new file
+as `name(1).ext`. To overwrite, the backend uploads the new file, deletes
+the old one once the upload is complete, then renames the new one back.
+If rclone is stopped between the delete and the rename, a `name(1).ext`
+holding the new content is left behind.
 
-Uploading a name that already exists, or updating an object, replaces it
-in three steps: the new content is uploaded (the server names it
-`name(1).ext`), the old file is deleted, and the new file is renamed back
-to the original name. The old file is only deleted once the new one is
-completely uploaded, so for a moment both exist. If rclone is interrupted
-between the delete and the rename, a `name(1).ext` file is left behind
-holding the new content. If the rename fails, the error names both names.
+### Renames and moves
+
+Files and folders are moved and renamed on the server, except that **a
+file's extension can't be changed** there, not even its case (`a.TXT` to
+`a.txt`). For those, rclone copies and deletes instead.
 
 ### Deletes
 
-Deletes are **permanent**: the service has no trash. Deleting a folder
-deletes its contents.
+Deletes are **permanent**: there is no trash. Deleting a folder deletes
+everything in it.
+
+### File names
+
+Names are case-insensitive. On the server:
+
+- a trailing period is dropped (`dot.` becomes `dot`);
+- a name starting with a period doesn't show up in listings;
+- leading or trailing CR, LF, tab or VT is trimmed from folder names, and
+  a file name with a control character can't be uploaded.
+
+The default `encoding` escapes these characters (plus the Windows-reserved
+ones, backslash and invalid UTF-8) so names survive a round trip. It
+hasn't been checked with `rclone test info` yet, so it may still miss
+some characters.
 
 ### Custom root folder
 
-`root_folder_id` selects a folder to act as the remote root. Only the
-account root (`0`) is protected: with a custom `root_folder_id`,
-`rclone purge remote:` **deletes that folder**, as does `rclone rmdir remote:`
-if it is empty. The account root itself is never deleted: `purge` deletes
-its contents file by file instead, and `rmdir` succeeds without doing
-anything if the root is empty and fails with "directory not empty"
-otherwise.
+`root_folder_id` makes another folder act as the remote's root. Only the
+account root (`0`) is protected: with a custom root, `rclone purge remote:`
+**deletes that folder**, and so does `rclone rmdir remote:` if it is
+empty. The account root itself is never deleted: `purge` empties it file
+by file, and `rmdir` fails with "directory not empty" unless it is empty.
 
-### Transfer quota and Cloudflare
+### Logins, quota and Cloudflare
 
-Downloading your own files does not consume transfer quota (measured
-with a 2 MiB download). Still use modest parallelism, for example
-`--transfers 2 --checkers 4`.
+- The backend logs in again when the API key is rejected (`401`). No key
+  expired within 2 h 15 min of use, the longest session measured.
+- Downloading **your own** files doesn't use transfer quota, so restores
+  and `check --download` are free.
+- If Cloudflare answers with a challenge, that request waits 30 seconds
+  and tries again, up to `--low-level-retries` times (10 by default).
+  Other requests carry on. If it still fails with
+  `blocked by Cloudflare challenge`, try another network or another
+  `user_agent`.
 
-If Cloudflare answers a request with an interactive challenge, the
-backend waits 30 seconds and tries that request again, up to
-`--low-level-retries` times (10 by default). Other requests are not held
-back while it waits. If it
-still fails with `blocked by Cloudflare challenge`, try a different
-network or a different `user_agent`.
+### Privacy
 
-### Security: do not share debug logs
-
-`--dump headers` and `--dump bodies` reveal the `Api-Key`, the request
-`Token` and (with `bodies`) the login password. rclone only redacts the
-`Authorization` header, so do **not** share such logs.
+- The `Prywatne` folder can't be opened by others without your account
+  password. Other folders may be public: keep anything private there.
+- **Don't share logs** made with `--dump headers` or `--dump bodies`: they
+  contain the `Api-Key`, the request `Token` and (with `bodies`) your
+  password. rclone only redacts the `Authorization` header.
 
 ### Limitations
 
-- `rclone about` is not supported, and free space can't be queried: the
-  API's account answers (`account/login`, `account/info`,
-  `account/transfer`) only give the download transfer quota, with no
-  storage total, used or free figure. Watch the account's space yourself.
-- Only your own chomiks are accessible. Browsing other users' chomiks is
-  planned for a later phase.
-- No modification times, no hashes, and unknown listed sizes unless
-  `--chomikuj-exact-size` is set (see above).
+- **No `rclone about`.** The API only reports the download transfer quota,
+  not storage used or free. Watch your space on the website.
+- **Only your own chomik** is accessible, not other users'.
+- **No modification times or hashes**: `--update`, `--min-age` and
+  `--max-age` don't work meaningfully, and `ModTime` is the time the file
+  was listed.
 
 ## Using with restic and Backrest
 
-[restic](https://restic.net) can keep its repository on a chomikuj remote
-through `rclone serve restic`, and [Backrest](https://github.com/garethgeorge/backrest)
-(a web UI that schedules restic) works the same way. This was tested end
-to end with restic 0.20.0 (see [restic-trial.md](restic-trial.md)).
+[restic](https://restic.net) can keep its repository on Chomikuj through
+`rclone serve restic`, and [Backrest](https://github.com/garethgeorge/backrest),
+a web UI for restic, works the same way. Tested with restic 0.20.0.
 
-**`--chomikuj-exact-size` is required.** Without it listed files have
-size -1 and `restic prune` fails with `pack size does not match
-calculated size from index`.
+### Setup
 
-restic starts rclone itself, so point it at this build of rclone (not a
-stock one, which has no `chomikuj` backend) and pass the flag:
+1. **Turn on exact sizes** for the remote (required: without it
+   `restic prune` fails with `pack size does not match calculated size
+   from index`). Add to the remote's section in `rclone.conf`:
 
-```console
-restic -r rclone:remote:Prywatne/restic \
-  -o rclone.program=/path/to/this/rclone \
-  -o rclone.args="serve restic --stdio --chomikuj-exact-size" \
-  --pack-size 64 \
-  init
-```
+   ```ini
+   exact_size = true
+   ```
 
-In Backrest, set the repository URI to `rclone:remote:Prywatne/restic` and
-add these entries under the repository's "Flags":
+   (Or pass `-o rclone.args="serve restic --stdio --chomikuj-exact-size"`
+   to restic instead.)
 
-```text
--o rclone.program=/path/to/this/rclone
--o rclone.args="serve restic --stdio --chomikuj-exact-size"
---pack-size 64
-```
+2. **Point restic at this binary**, since a stock rclone has no
+   `chomikuj` backend:
 
-The rclone config must be readable by the user (or container) Backrest
-runs as. In the Docker image, mount it at `/root/.config/rclone`, and put
-this rclone binary in the container.
+   ```console
+   restic -r rclone:remote:Prywatne/restic \
+     -o rclone.program=/path/to/this/rclone \
+     --pack-size 64 \
+     init
+   ```
 
-Recommendations:
+3. **In Backrest**, set the repository URI to
+   `rclone:remote:Prywatne/restic` and add the flags:
 
-- **`--pack-size 64`** (MiB) instead of restic's default 16 MiB: 4× fewer
-  packs, so 4× fewer files to list, fewer exact-size fetches and less
-  per-pack upload overhead (each pack costs an existence check, a
-  `partialUpload` and a listing to find the new file). On a 50 GiB
-  repository (822 packs) `check` took about 22 s.
-- Exact sizes are remembered between runs (`--chomikuj-size-cache`, on by
-  default, kept in rclone's cache directory, e.g. `~/.cache/rclone/kv`).
-  The first `check` or `prune` after a backup only asks for the sizes of
-  new packs. Keep that cache directory persistent (in Docker, the volume
-  behind `XDG_CACHE_HOME`).
-- The trials ran with restic's default 5 connections
-  (`-o rclone.connections=5`).
-- Downloading your own files does not use transfer quota, so
-  `check --read-data-subset=…` and restores are free.
-- Deletes are permanent (no trash): a `forget --prune` can't be undone.
-- Keep the repository under `Prywatne/` (as in the examples above), which
-  other users can't open without the account password; other folders may be public. restic encrypts
-  everything anyway, so also use a strong repository password: anyone who
-  can download the repository can try passwords offline.
-- `prune` repacks partly used packs once unused data passes 5 %
-  (`--max-unused`); a repack downloads and re-uploads the pack, so it is
-  bounded by your uplink. In the soak test a prune repacked up to 7.5 GiB
-  (21 min). Raise `--max-unused` (e.g. `10%`) to prune less often.
+   ```text
+   -o rclone.program=/path/to/this/rclone
+   --pack-size 64
+   ```
 
-Expected times, from the 5 GiB trial (default 16 MiB packs, before the
-size cache and parallel size fetches): the first backup ran at 4.4 MiB/s,
-which was the tester's uplink. Upload speed is bounded by your uplink, so
-at that rate a first backup of 300 GB takes about 19 hours. Later backups
-upload only changed data. A restore ran at 6.7 MiB/s.
+   The rclone config must be readable by the user Backrest runs as. In the
+   Docker image, mount the config at `/root/.config/rclone`, mount the
+   binary (built with `CGO_ENABLED=0`), and keep `XDG_CACHE_HOME` on a
+   volume so the size cache survives restarts.
+
+### Recommendations
+
+- **`--pack-size 64`** (MiB) instead of the default 16: 4× fewer files to
+  upload, list and size. It isn't stored in the repository and only
+  affects new packs, so it can be added at any time.
+- **Use `Prywatne/`** and a strong repository password, stored outside
+  the backup. restic encrypts everything, but anyone who can download the
+  repository can try passwords offline.
+- **One repository per data set is fine.** You lose deduplication between
+  them, but each `check` and `prune` is smaller. Don't run two big first
+  backups at the same time: they share your uplink.
+- **Expect `prune` to re-upload data.** Once unused data passes 5 %
+  (`--max-unused`), prune repacks partly used packs; in testing that was
+  up to 7.5 GiB (21 min). Raise `--max-unused` (e.g. `10%`) to prune less
+  often. Deletes are permanent, so a `forget --prune` can't be undone.
+- restic's default 5 connections were used in testing.
+
+### Expected speed
+
+Uploads run at your uplink speed. In testing:
+
+| | speed | 300 GB would take |
+|---|---:|---:|
+| first backup | 6.3 MiB/s (the uplink) | ≈ 13 h |
+| restore | 16.1 MiB/s | ≈ 5 h |
+| `check` of 50 GiB (822 packs) | 22 s | |
+
+Later backups only upload changed data.
 
 ## Options
 
@@ -404,47 +362,55 @@ Properties:
 - Required:    false
 
 
-## Development / testing
 
-The integration suite needs a real throwaway account. Configure it as a
-remote called `TestChomikuj` (`rclone config`), then, from the repository
-root:
+## Development and testing
+
+Unit tests run against a fake server:
+
+```console
+go build ./... && go vet ./... && go test ./backend/chomikuj/...
+```
+
+The integration suite needs a **throwaway** account, configured as a
+remote called `TestChomikuj`:
 
 ```console
 go test ./backend/chomikuj -remote TestChomikuj: -v -timeout 60m
 ```
 
-Without `-remote` the integration test is skipped. The empty
-`fstest/testserver/init.d` directory exists only because `fstests` looks
-for it when run outside the rclone source tree.
+Without `-remote` it is skipped. (The empty `fstest/testserver/init.d`
+directory is there because `fstests` looks for it outside the rclone
+source tree.)
 
-To smoke-test a mount (needs the `TestChomikuj` remote; `--vfs-cache-mode
-writes` is required because the size and CRC32 must be known before upload,
-and `--chomikuj-exact-size` so that files don't show as 0 bytes):
+The restic trial script is [`scripts/restic-trial.sh`](../scripts/restic-trial.sh);
+results are in [restic-trial.md](restic-trial.md).
+
+### Not run yet
+
+These would check the parts that are still untested:
 
 ```console
+# mount smoke test
 mkdir -p /tmp/mnt
 ./rclone mount TestChomikuj: /tmp/mnt --vfs-cache-mode writes --chomikuj-exact-size &
-cp somefile.txt /tmp/mnt/
-ls -l /tmp/mnt
-mv /tmp/mnt/somefile.txt /tmp/mnt/renamed.txt
-rm /tmp/mnt/renamed.txt
+cp somefile.txt /tmp/mnt/ && ls -l /tmp/mnt
+mv /tmp/mnt/somefile.txt /tmp/mnt/renamed.txt && rm /tmp/mnt/renamed.txt
 fusermount -u /tmp/mnt
-```
 
-To find which characters need encoding (and then fix the default
-`encoding`):
-
-```console
+# which characters need encoding
 ./rclone test info --all --write-json info.json TestChomikuj:
-```
 
-To run everything as rclone's CI would:
-
-```console
+# everything, as rclone's CI would
 go run github.com/rclone/rclone/fstest/test_all -backends chomikuj
 ```
 
-The integration suite passes against the real service (2026-11-14). The
-mount smoke test, `rclone test info` and `test_all` have not been run yet,
-so the `encoding` may still miss characters.
+### API probe
+
+The probe records raw API answers, to check how the service behaves:
+
+```console
+CHOMIKUJ_LOGIN=user CHOMIKUJ_PASSWORD=pass go run ./cmd/chomikuj-probe
+```
+
+It writes `testdata-raw/`, which **contains the API key**: don't share it
+unsanitised, and use a throwaway account.
