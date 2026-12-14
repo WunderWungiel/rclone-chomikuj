@@ -240,6 +240,40 @@ a web UI for restic, works the same way. Tested with restic 0.20.0.
   often. Deletes are permanent, so a `forget --prune` can't be undone.
 - restic's default 5 connections were used in testing.
 
+### Large repositories (terabytes)
+
+- **File count.** At `--pack-size 64` a repository holds roughly one file
+  per 64 MiB: about 16,000 files per TiB, so ~80,000 at 5 TiB. restic
+  spreads them over 256 folders (`data/00` … `data/ff`), so each folder
+  listing stays small (~300 files at 5 TiB).
+- **`--pack-size 128`** (restic's maximum) halves that. The cost: `prune`
+  re-uploads more data per repacked pack, a restore downloads whole larger
+  packs, and restic needs more temporary disk space while uploading. With
+  128, consider `prune --max-unused 10%` so repacks happen less often.
+  Switching mid-backup is fine: existing packs keep their size.
+- **Untested at this scale.** The soak test went to 50 GiB, and no
+  storage or file-count limit is documented by Chomikuj (see
+  [Terms of service](#terms-of-service)). Watch your account on the
+  website during the first terabytes.
+
+### Terms of service
+
+Read from [the Chomikuj.pl terms](https://chomikuj.pl/Regulamin.aspx)
+(in force since 1 July 2016) on 2026-12-04; not legal advice:
+
+- No storage or file-count limit is stated; only download transfer is
+  limited. Private storage is a recognised use (§I.7). Encryption, backups
+  and unofficial clients or the API are not mentioned.
+- Forbidden, among others: commercial use of an account (§III.1),
+  "excessive traffic generation" on an account (§VII.1), executable
+  programs and scripts (§VII.1), and interfering with the service in ways
+  it isn't designed for (§VII.1).
+- The operator may, at its discretion and without notice, delete files or
+  the whole account for a violation (§VIII.4, §IX.2), and may delete a
+  **free account not logged into for three months** (§III.16).
+- Deletes are permanent here, so don't keep the **only** copy of anything
+  on Chomikuj.
+
 ### Expected speed
 
 Uploads run at your uplink speed. In testing:
