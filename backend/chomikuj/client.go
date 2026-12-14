@@ -50,6 +50,17 @@ func newClientFs(ctx context.Context, opt *Options, baseURL string) *Fs {
 		pacer: fs.NewPacer(ctx, pacer.NewDefault(pacer.MinSleep(minSleep), pacer.MaxSleep(maxSleep), pacer.DecayConstant(decayCons))),
 	}
 	f.srv.SetErrorHandler(errorHandler)
+	if u, err := url.Parse(baseURL); err == nil {
+		f.apiHost = u.Host
+	}
+	if opt.DownloadHTTPFallback {
+		recheck := time.Duration(opt.DownloadHTTPFallbackRecheck)
+		if recheck <= 0 {
+			recheck = time.Duration(defaultFallbackRecheck)
+		}
+		f.fallback = newHTTPFallback(recheck)
+		f.plainSrv = newPlainClient(ctx)
+	}
 	return f
 }
 

@@ -12,7 +12,6 @@ import (
 	"github.com/WunderWungiel/rclone-chomikuj/backend/chomikuj/api"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/fserrors"
-	"github.com/rclone/rclone/lib/rest"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -92,11 +91,7 @@ func (f *Fs) sizeFromURL(ctx context.Context, url string) (int64, error) {
 	var resp *http.Response
 	err := f.pacer.Call(func() (bool, error) {
 		var err error
-		resp, err = f.srv.Call(ctx, &rest.Opts{
-			Method:       "GET",
-			RootURL:      url,
-			ExtraHeaders: map[string]string{"Range": "bytes=0-0"},
-		})
+		resp, err = f.fileGet(ctx, url, []fs.OpenOption{&fs.RangeOption{Start: 0, End: 0}})
 		return shouldRetry(ctx, resp, err)
 	})
 	if err != nil {

@@ -144,6 +144,26 @@ by file, and `rmdir` fails with "directory not empty" unless it is empty.
   `blocked by Cloudflare challenge`, try another network or another
   `user_agent`.
 
+### File servers with broken HTTPS
+
+Downloads come from separate file servers, and some of them sometimes
+fail over HTTPS (connection or TLS errors) while working over plain HTTP.
+With **`download_http_fallback`** (`--chomikuj-download-http-fallback`)
+such a failure switches downloads from that server to plain HTTP at once,
+and rclone logs it. After `download_http_fallback_recheck` (15 minutes by
+default) HTTPS is tried again, and the server goes back to HTTPS if it
+works. HTTP errors, such as a 404, don't trigger it.
+
+- Only file downloads fall back: byte ranges work as over HTTPS, so
+  restic and `rclone mount` work. The API, logins and uploads always use
+  HTTPS.
+- Over HTTP only the download URL, the range and the User-Agent are sent:
+  no `Api-Key`, `Token`, cookies or `--header` / `--header-download`
+  headers.
+- Anyone on the network path can read the download URL and the content,
+  and could change the content. Prefer it for encrypted data (crypt,
+  restic). Off by default.
+
 ### Privacy
 
 - The `Prywatne` folder can't be opened by others without your account
@@ -336,6 +356,43 @@ Properties:
 - Env Var:     RCLONE_CHOMIKUJ_SIZE_CACHE
 - Type:        bool
 - Default:     true
+
+#### --chomikuj-download-http-fallback
+
+Download over plain HTTP from file hosts whose HTTPS fails.
+
+Some Chomikuj file (download) servers sometimes fail over HTTPS, with a
+connection or TLS error, while they work over plain HTTP. With this set,
+such a failure makes downloads from that server go over plain HTTP
+instead, for download_http_fallback_recheck, after which HTTPS is tried
+again.
+
+Only file downloads (and the 1-byte reads of exact_size) fall back: the
+API, logins and uploads always use HTTPS. Over HTTP only the download
+URL, the byte range and the User-Agent are sent: no Api-Key, Token,
+cookie or --header. The download URL and the file's content can then be
+read, and the content changed, by anyone on the network path. Use with
+encrypted data (crypt, restic) if that matters.
+
+Properties:
+
+- Config:      download_http_fallback
+- Env Var:     RCLONE_CHOMIKUJ_DOWNLOAD_HTTP_FALLBACK
+- Type:        bool
+- Default:     false
+
+#### --chomikuj-download-http-fallback-recheck
+
+How long a file host stays on plain HTTP before HTTPS is tried again.
+
+Only used with download_http_fallback.
+
+Properties:
+
+- Config:      download_http_fallback_recheck
+- Env Var:     RCLONE_CHOMIKUJ_DOWNLOAD_HTTP_FALLBACK_RECHECK
+- Type:        Duration
+- Default:     15m0s
 
 #### --chomikuj-root-folder-id
 

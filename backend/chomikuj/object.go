@@ -15,7 +15,6 @@ import (
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/dircache"
-	"github.com/rclone/rclone/lib/rest"
 )
 
 // fileDisplayName returns the name a file is shown with: FileName plus
@@ -172,11 +171,7 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 	var resp *http.Response
 	err = o.fs.pacer.Call(func() (bool, error) {
 		var err error
-		resp, err = o.fs.srv.Call(ctx, &rest.Opts{
-			Method:  "GET",
-			RootURL: url,
-			Options: options,
-		})
+		resp, err = o.fs.fileGet(ctx, url, options)
 		return shouldRetry(ctx, resp, err)
 	})
 	if err != nil {

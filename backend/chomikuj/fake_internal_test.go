@@ -50,6 +50,9 @@ type fakeTree struct {
 	// ignoreRange makes the file host ignore the Range for a file ID: it
 	// answers 200 with the whole body and no Content-Length.
 	ignoreRange map[int64]bool
+	// fileURLHTTPS makes files/download answer https:// URLs to the
+	// (plain HTTP) file host, as a file host with broken HTTPS.
+	fileURLHTTPS bool
 	// emptyOnce makes the file host answer the next request for a file ID
 	// with an empty 200, as a misbehaving host might.
 	emptyOnce map[int64]bool
@@ -139,7 +142,8 @@ func (ft *fakeTree) startFileHost(t *testing.T) {
 	ft.fileHost = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ft.mu.Lock()
 		ft.fileHostRanges = append(ft.fileHostRanges, r.Header.Get("Range"))
-		ft.fileHostAuth = append(ft.fileHostAuth, r.Header.Get("Api-Key")+r.Header.Get("Token"))
+		ft.fileHostAuth = append(ft.fileHostAuth, r.Header.Get("Api-Key")+r.Header.Get("Token")+
+			r.Header.Get("Cookie")+r.Header.Get("Authorization")+r.Header.Get("X-Secret"))
 		id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/dl/"), 10, 64)
 		data, ok := ft.contents[id]
 		ignore := ft.ignoreRange[id]
@@ -390,7 +394,11 @@ func (ft *fakeTree) handle(t *testing.T) func(w http.ResponseWriter, r *http.Req
 				writeAPIError(w, 404, 0, "no such file")
 				return
 			}
-			writeJSON(w, api.DownloadResponse{FileURL: ft.fileHost.URL + "/dl/" + strconv.FormatInt(id, 10)})
+			fileURL := ft.fileHost.URL + "/dl/" + strconv.FormatInt(id, 10)
+			if ft.fileURLHTTPS {
+				fileURL = "https://" + strings.TrimPrefix(fileURL, "http://")
+			}
+			writeJSON(w, api.DownloadResponse{FileURL: fileURL})
 		case r.Method == "POST" && r.URL.Path == "/api/v3/files/upload/partialUpload":
 			// The request must carry FolderId as a string
 			var raw map[string]any

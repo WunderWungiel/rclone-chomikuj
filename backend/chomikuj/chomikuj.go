@@ -125,6 +125,29 @@ that the listing gives.`,
 			Default:  true,
 			Advanced: true,
 		}, {
+			Name: "download_http_fallback",
+			Help: `Download over plain HTTP from file hosts whose HTTPS fails.
+
+Some Chomikuj file (download) servers sometimes fail over HTTPS, with a
+connection or TLS error, while they work over plain HTTP. With this set,
+such a failure makes downloads from that server go over plain HTTP
+instead, for download_http_fallback_recheck, after which HTTPS is tried
+again.
+
+Only file downloads (and the 1-byte reads of exact_size) fall back: the
+API, logins and uploads always use HTTPS. Over HTTP only the download
+URL, the byte range and the User-Agent are sent: no Api-Key, Token,
+cookie or --header. The download URL and the file's content can then be
+read, and the content changed, by anyone on the network path. Use with
+encrypted data (crypt, restic) if that matters.`,
+			Default:  false,
+			Advanced: true,
+		}, {
+			Name:     "download_http_fallback_recheck",
+			Help:     "How long a file host stays on plain HTTP before HTTPS is tried again.\n\nOnly used with download_http_fallback.",
+			Default:  defaultFallbackRecheck,
+			Advanced: true,
+		}, {
 			Name:     "root_folder_id",
 			Help:     "ID of the folder to use as root.\n\nDefaults to \"0\", the account root.",
 			Default:  "0",
@@ -143,6 +166,9 @@ type Options struct {
 	RootFolderID string               `config:"root_folder_id"`
 	ExactSize    bool                 `config:"exact_size"`
 	SizeCache    bool                 `config:"size_cache"`
+
+	DownloadHTTPFallback        bool        `config:"download_http_fallback"`
+	DownloadHTTPFallbackRecheck fs.Duration `config:"download_http_fallback_recheck"`
 }
 
 // Fs represents a remote Chomikuj account
@@ -156,6 +182,10 @@ type Fs struct {
 	dirCache *dircache.DirCache
 	// sizeCache remembers exact sizes by FileId; nil without size_cache.
 	sizeCache *sizeCache
+	// fallback and plainSrv serve download_http_fallback; nil without it.
+	fallback *httpFallback
+	plainSrv *rest.Client
+	apiHost  string // host[:port] of the API, never fetched over HTTP
 
 	loginMu     sync.Mutex // serialises logins so concurrent 401s don't stampede
 	mu          sync.RWMutex
